@@ -26,8 +26,11 @@ function now(): number {
 /** In-memory LRU keyed by `session|workspace|commandShape`. */
 export class SessionLruCache {
   private readonly map = new Map<string, CacheEntry>()
+  private readonly maxSize: number
 
-  constructor(private readonly maxSize = 128) {}
+  constructor(maxSize = 128) {
+    this.maxSize = maxSize
+  }
 
   get(key: string): CacheEntry | undefined {
     const entry = this.map.get(key)
@@ -78,8 +81,10 @@ export interface PersistentCacheData {
 export class PersistentCache {
   private entries: Record<string, CacheEntry>
   private readonly dirty = new Set<string>()
+  private readonly path: string
 
-  constructor(private readonly path: string) {
+  constructor(path: string) {
+    this.path = path
     this.entries = this.read()
   }
 

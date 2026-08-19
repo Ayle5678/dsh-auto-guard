@@ -41,8 +41,11 @@ interface WriteEvent {
  */
 export class FileTracker {
   private readonly writes = new Map<string, number>()
+  private readonly windowMs: number
 
-  constructor(private readonly windowMs = 5000) {}
+  constructor(windowMs = 5000) {
+    this.windowMs = windowMs
+  }
 
   clear(): void {
     this.writes.clear()

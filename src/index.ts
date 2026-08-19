@@ -9,9 +9,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { toGuardRequest, type ExecutionLike } from './adapter.ts'
-import { notificationText } from './notify-text.ts'
+import { createNoticeMessage } from './notice-message.ts'
 import { PersistentCache, SessionLruCache } from './cache.ts'
 import { DshLlmReviewer } from './llm.ts'
 import { FileTracker } from './file-tracker.ts'
@@ -21,6 +20,7 @@ import { expandHome } from './command.ts'
 import type { Decision, GuardConfig, GuardRequest } from './types.ts'
 
 export const name = 'dsh-auto-guard'
+export const inject = ['tools', 'permissionPresets']
 
 const DEFAULT_CONFIG: GuardConfig = {
   rulesPath: '~/.dsh/auto-guard/rules.json',
@@ -80,15 +80,7 @@ export function apply(ctx: Context, patchConfig: Partial<GuardConfig> = {}): voi
     const text = `${decision.kind === 'allow' ? '✅ 放行' : decision.kind === 'deny' ? '⛔ 拦截' : '❓ 询问'}${
       decision.risk ? ` (risk: ${decision.risk})` : ''
     }: ${decision.reason ?? '由 DSH Auto Guard 决定'}`
-    const message = createUserMessage({
-      content: [{ type: 'text', text }],
-      source: {
-        kind: 'plugin',
-        plugin: 'dsh-auto-guard',
-        form: 'notice',
-        summary: `DSH Auto Guard: ${decision.kind} (${decision.source})`,
-      },
-    })
+    const message = createNoticeMessage(text, `DSH Auto Guard: ${decision.kind} (${decision.source})`) as unknown as Parameters<typeof exec.agent.inject>[0]
     try {
       exec.agent.inject?.(message)
     } catch {

@@ -3,9 +3,9 @@
  * fail-closed handling.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import { parseReviewJson } from './review-parse.ts'
+import { createNoticeMessage } from './notice-message.ts'
 import type { GuardConfig, LlmReviewResult } from './types.ts'
 
 export interface LlmReviewRequest {
@@ -51,20 +51,23 @@ interface Route {
  * fail-closed policy.
  */
 export class DshLlmReviewer implements LlmReviewer {
-  constructor(
-    private readonly ctx: Context,
-    private readonly config: GuardConfig,
-  ) {}
+  private readonly ctx: Context
+  private readonly config: GuardConfig
+
+  constructor(ctx: Context, config: GuardConfig) {
+    this.ctx = ctx
+    this.config = config
+  }
 
   async review(request: LlmReviewRequest): Promise<LlmReviewResult> {
     const llm = this.ctx.get('llm') as LlmStream | undefined
     if (!llm) throw new Error('llm service unavailable (no route)')
 
     const scriptText = request.script ? `\n\nScript being executed (shell text):\n${request.script}` : ''
-    const userMessage = createUserMessage({
-      content: [{ type: 'text', text: `Command: ${request.command}${scriptText}` }],
-      source: { kind: 'plugin', plugin: 'dsh-auto-guard', form: 'notice', summary: 'dsh-auto-guard LLM review request' },
-    })
+    const userMessage = createNoticeMessage(
+      `Command: ${request.command}${scriptText}`,
+      'dsh-auto-guard LLM review request',
+    ) as unknown as UserMessage
 
     const primary: Route = {
       tag: 'primary',
