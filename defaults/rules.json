@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "staticAllow": [
+    {
+      "pattern": "ls",
+      "reason": "Read-only directory listing"
+    },
+    {
+      "pattern": "pwd",
+      "reason": "Print working directory"
+    },
+    {
+      "pattern": "git status",
+      "reason": "Read-only git status"
+    },
+    {
+      "pattern": "git diff",
+      "reason": "Read-only git diff"
+    },
+    {
+      "pattern": "git add *",
+      "reason": "Staging a specific file"
+    },
+    {
+      "pattern": "git commit",
+      "reason": "Creating a local commit"
+    }
+  ],
+  "hardDeny": [
+    {
+      "pattern": "rm -rf /",
+      "reason": "Recursive delete of root is always denied"
+    },
+    {
+      "pattern": "rm -rf /*",
+      "reason": "Recursive delete of root is always denied"
+    },
+    {
+      "pattern": "mkfs*",
+      "reason": "Filesystem creation is always denied"
+    },
+    {
+      "pattern": "dd *of=/dev/*",
+      "reason": "Raw device writes are always denied"
+    },
+    {
+      "pattern": "> /etc/passwd",
+      "reason": "Overwriting system files is always denied"
+    },
+    {
+      "pattern": ">> /etc/passwd",
+      "reason": "Appending to system files is always denied"
+    }
+  ],
+  "userConfirmed": [
+    {
+      "pattern": "git push",
+      "reason": "User confirmed this command should always run"
+    }
+  ],
+  "cacheable": [
+    {
+      "pattern": "npm install",
+      "reason": "Package installation is low-risk when approved"
+    },
+    {
+      "pattern": "npm run build",
+      "reason": "Project build is low-risk when approved"
+    },
+    {
+      "pattern": "npm test",
+      "reason": "Project tests are low-risk when approved"
+    },
+    {
+      "pattern": "pnpm install",
+      "reason": "Package installation is low-risk when approved"
+    },
+    {
+      "pattern": "pnpm run build",
+      "reason": "Project build is low-risk when approved"
+    },
+    {
+      "pattern": "pnpm test",
+      "reason": "Project tests are low-risk when approved"
+    }
+  ],
+  "alwaysReview": [
+    {
+      "pattern": "rm -rf *",
+      "reason": "Recursive delete always needs review"
+    },
+    {
+      "pattern": "curl *|*bash*",
+      "reason": "Remote pipe-to-shell always needs review"
+    },
+    {
+      "pattern": "bash *",
+      "reason": "Executing a script always needs review"
+    },
+    {
+      "pattern": "sh *",
+      "reason": "Executing a script always needs review"
+    },
+    {
+      "pattern": "zsh *",
+      "reason": "Executing a script always needs review"
+    },
+    {
+      "pattern": "git add .",
+      "reason": "Staging everything always needs review"
+    },
+    {
+      "pattern": "git add -A",
+      "reason": "Staging everything always needs review"
+    },
+    {
+      "pattern": "git add --all",
+      "reason": "Staging everything always needs review"
+    }
+  ],
+  "sensitivePaths": [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa",
+    "id_rsa.pub",
+    "credentials",
+    "credentials.json",
+    "*.credentials",
+    ".aws/",
+    ".ssh/",
+    ".gpg/",
+    "/etc/",
+    "/var/lib/private/"
+  ]
+}

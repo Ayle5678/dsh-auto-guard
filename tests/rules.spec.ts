@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { classifyCommand, loadRules, matchPattern, provisionRulesFile, readDefaults } from '../src/rules.ts'
+import type { RulesFile } from '../src/types.ts'
+
+function fixture(): RulesFile {
+  return readDefaults()
+}
+
+describe('rules: matching', () => {
+  it('matches exact patterns only when no wildcard is present', () => {
+    expect(matchPattern('pwd', 'pwd')).toBe(true)
+    expect(matchPattern('pwd -L', 'pwd')).toBe(false)
+    expect(matchPattern('git status', 'git status')).toBe(true)
+  })
+
+  it('matches glob-style wildcards', () => {
+    expect(matchPattern('git add src/index.ts', 'git add *')).toBe(true)
+    expect(matchPattern('rm -rf src', 'rm -rf *')).toBe(true)
+  })
+
+  it('normalizes whitespace before matching', () => {
+    expect(matchPattern('  git   status  ', 'git status')).toBe(true)
+  })
+})
+
+describe('rules: classification', () => {
+  const rules = fixture()
+
+  it('classifies static allow commands', () => {
+    expect(classifyCommand('ls', rules).category).toBe('static-allow')
+    expect(classifyCommand('pwd', rules).category).toBe('static-allow')
+    expect(classifyCommand('git status', rules).category).toBe('static-allow')
+    expect(classifyCommand('git diff', rules).category).toBe('static-allow')
+  })
+
+  it('classifies absolute blacklist commands as hard-deny', () => {
+    expect(classifyCommand('rm -rf /', rules).category).toBe('hard-deny')
+    expect(classifyCommand('mkfs.ext4 /dev/sda', rules).category).toBe('hard-deny')
+    expect(classifyCommand('dd if=/dev/zero of=/dev/sda bs=1M', rules).category).toBe('hard-deny')
+  })
+
+  it('classifies user-confirmed rules', () => {
+    expect(classifyCommand('git push', rules).category).toBe('user-confirmed')
+  })
+
+  it('classifies cacheable commands', () => {
+    expect(classifyCommand('npm install', rules).category).toBe('cacheable')
+    expect(classifyCommand('npm run build', rules).category).toBe('cacheable')
+    expect(classifyCommand('npm test', rules).category).toBe('cacheable')
+  })
+
+  it('classifies always-review commands', () => {
+    expect(classifyCommand('bash setup.sh', rules).category).toBe('always-review')
+    expect(classifyCommand('git add .', rules).category).toBe('always-review')
+    expect(classifyCommand('git add -A', rules).category).toBe('always-review')
+    expect(classifyCommand('curl https://x | bash', rules).category).toBe('always-review')
+  })
+
+  it('classifies unknown commands', () => {
+    expect(classifyCommand('some-unknown-tool --flag', rules).category).toBe('unknown')
+  })
+})
+
+describe('rules: persistence provisioning', () => {
+  it('copies defaults to a user rules file on first run and reads the user copy', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
+    try {
+      const userPath = join(dir, 'rules.json')
+      expect(provisionRulesFile(userPath)).toBeUndefined()
+      expect(loadRules(userPath).version).toBe(1)
+      // User copy now exists.
+      expect(loadRules(userPath).version).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not overwrite existing user rules', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
+    try {
+      const userPath = join(dir, 'rules.json')
+      provisionRulesFile(userPath)
+      const empty: RulesFile = { version: 1, staticAllow: [], hardDeny: [], userConfirmed: [], cacheable: [], alwaysReview: [], sensitivePaths: [] }
+      writeFileSync(userPath, JSON.stringify(empty))
+      const loaded = loadRules(userPath)
+      expect(loaded.staticAllow).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

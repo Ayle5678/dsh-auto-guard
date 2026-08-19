@@ -1,0 +1,120 @@
+/**
+ * Core shared types for DSH Auto Guard.
+ *
+ * These types intentionally have no dependency on DeepSeek Harness internals so
+ * the guard service can be unit-tested standalone.
+ */
+
+export type DecisionKind = 'allow' | 'deny' | 'ask'
+
+export type RiskLevel = 'low' | 'medium' | 'high'
+
+export type CommandCategory =
+  | 'static-allow'
+  | 'hard-deny'
+  | 'user-confirmed'
+  | 'cacheable'
+  | 'always-review'
+  | 'unknown'
+
+export type DecisionSource =
+  | 'static-allow'
+  | 'hard-deny'
+  | 'user-confirmed'
+  | 'session-cache'
+  | 'persistent-cache'
+  | 'llm'
+  | 'file-tracker'
+  | 'sensitive-path'
+  | 'passthrough'
+  | 'error'
+
+export interface Decision {
+  kind: DecisionKind
+  /** Present when a risk level applies (cached or LLM-produced). */
+  risk?: RiskLevel
+  /** Human readable reason shown to the user / model. */
+  reason?: string
+  source: DecisionSource
+  /** True when this decision came from a cache hit. */
+  cached?: boolean
+  /** The command category responsible for the decision when relevant. */
+  category?: CommandCategory
+}
+
+export interface PatternRule {
+  /** Glob-style pattern (`*` matches any run of characters). Exact when no `*`. */
+  pattern: string
+  /** Human readable description of why this rule exists. */
+  reason?: string
+}
+
+export interface RulesFile {
+  version: 1
+  staticAllow: PatternRule[]
+  hardDeny: PatternRule[]
+  userConfirmed: PatternRule[]
+  cacheable: PatternRule[]
+  alwaysReview: PatternRule[]
+  sensitivePaths: string[]
+}
+
+/**
+ * A normalized, tool-agnostic execution the guard service can evaluate.
+ * The plugin adapts {@link ToolExecution} into this shape before deciding.
+ */
+export interface GuardRequest {
+  /** Tool name: `bash`, `pwsh`, `write`, or `edit`. */
+  tool: string
+  /** For bash/pwsh, the full command line. */
+  command?: string
+  /** For write/edit, the target path. */
+  filePath?: string
+  /** Session identity for session-scoped cache keys. */
+  session?: string
+  /** Workspace identity for workspace-isolated cache keys. */
+  workspace?: string
+  /** Content being written for write tool (never sent to LLM; only for tracker detection). */
+  content?: string
+  /** Optional cancellation signal forwarded to LLM calls. */
+  signal?: AbortSignal
+}
+
+export interface LlmReviewResult {
+  decision: DecisionKind
+  risk: RiskLevel
+  reason: string
+}
+
+/** A reviewable script context produced by the file tracker. */
+export interface FileTrackerResult {
+  /** Absolute path of the script that was written then executed. */
+  scriptPath: string
+  /** True when both the write and execute happened inside one command. */
+  sameCommand: boolean
+  /** Script content when it is safe (non-sensitive, shell text) to send to the LLM. */
+  content?: string
+  /** True when content was withheld because the path/content looks sensitive. */
+  sensitiveContent: boolean
+}
+
+export interface GuardConfig {
+  rulesPath: string
+  cachePath: string
+  provider: string
+  model: string
+  reasoningEffort?: string
+  fallbackProvider: string
+  fallbackModel: string
+  timeoutMs: number
+  lowRiskTtlDays: number
+  mediumRiskTtlDays: number
+  onTimeout: 'deny' | 'ask'
+  notifyCacheHit: boolean
+  notifyLlmDecision: boolean
+  /** Default decision when the file tracker fires and can't review safely. */
+  fileTrackerDefault: 'ask' | 'deny'
+  /** Seconds after which a tracked write is considered stale. */
+  fileTrackerWindowSec: number
+  sessionCacheSize: number
+}
