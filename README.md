@@ -156,6 +156,8 @@ Directory deletion requires a reason. Reply with [删除理由] <reason>, then r
 
 插件提取理由后，将“命令 + 理由”交给 `reasoningEffort: high` 的 LLM 复核；只有 `allow` 才放行，其余结果转人工确认。
 
+- 注：虽然设计如此，但当前这部分还未调试好，多数情况下dsh+deepseek无法完成agent解释后的自动放行，可能需人工删除目录。
+
 ## 安全边界
 
 - 插件不是沙箱：`Auto Guard` 预设为 `danger-full-access`，文件系统不受限。
