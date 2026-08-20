@@ -1,7 +1,17 @@
 {
   "name": "dsh-auto-guard",
   "version": "0.1.0",
-  "description": "DSH Auto Guard: full-access LLM safety net with rules, caches, file tracker, and sensitive path gates.",
+  "description": "DSH Auto Guard: a Claude Code Auto Mode-like command approval mechanism that adds an LLM safety net on top of full access, with rules, caches, file tracker, and sensitive path gates.",
+  "keywords": [
+    "dsh",
+    "auto-guard",
+    "auto mode",
+    "llm safety",
+    "command guard",
+    "full access",
+    "permission",
+    "approval"
+  ],
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
