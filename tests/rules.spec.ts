@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isStateChangingCommand, splitShellCommand } from '../src/command.ts'
-import { classifyCommand, loadRules, matchPattern, provisionRulesFile, readDefaults } from '../src/rules.ts'
+import { classifyCommand, loadRules, matchPattern, provisionDefaultRulesFile, provisionRulesFile, readDefaults } from '../src/rules.ts'
 import type { RulesFile } from '../src/types.ts'
 
 function fixture(): RulesFile {
@@ -151,14 +151,20 @@ describe('command: state-changing detection', () => {
 })
 
 describe('rules: persistence provisioning', () => {
-  it('copies defaults to a user rules file on first run and reads the user copy', () => {
+  it('provisions a .dsh defaults copy and an empty user override file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
     try {
       const userPath = join(dir, 'rules.json')
-      expect(provisionRulesFile(userPath)).toBeUndefined()
-      expect(loadRules(userPath).version).toBe(1)
-      // User copy now exists.
-      expect(loadRules(userPath).version).toBe(1)
+      const defaultPath = join(dir, 'defaults.json')
+      provisionDefaultRulesFile(defaultPath)
+      provisionRulesFile(userPath)
+
+      const defaults = JSON.parse(readFileSync(defaultPath, 'utf8')) as RulesFile
+      expect(defaults.staticAllow.length).toBeGreaterThan(0)
+
+      const loaded = loadRules(userPath, defaultPath)
+      expect(loaded.version).toBe(1)
+      expect(loaded.staticAllow.length).toBeGreaterThan(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -168,10 +174,11 @@ describe('rules: persistence provisioning', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
     try {
       const userPath = join(dir, 'rules.json')
-      provisionRulesFile(userPath)
+      const defaultPath = join(dir, 'defaults.json')
+      provisionDefaultRulesFile(defaultPath)
       const empty: RulesFile = { version: 1, staticAllow: [], hardDeny: [], directoryDelete: [], userConfirmed: [], cacheable: [], alwaysReview: [], sensitivePaths: [] }
       writeFileSync(userPath, JSON.stringify(empty))
-      const loaded = loadRules(userPath)
+      const loaded = loadRules(userPath, defaultPath)
       expect(loaded.staticAllow).toHaveLength(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -182,7 +189,8 @@ describe('rules: persistence provisioning', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
     try {
       const userPath = join(dir, 'rules.json')
-      const defaults = readDefaults()
+      const defaultPath = join(dir, 'defaults.json')
+      provisionDefaultRulesFile(defaultPath)
       const old: Omit<RulesFile, 'directoryDelete'> = {
         version: 1,
         staticAllow: [],
@@ -193,12 +201,38 @@ describe('rules: persistence provisioning', () => {
         sensitivePaths: [],
       }
       writeFileSync(userPath, JSON.stringify(old))
-      const loaded = loadRules(userPath)
+      const loaded = loadRules(userPath, defaultPath)
       expect(loaded.directoryDelete.length).toBeGreaterThan(0)
       expect(loaded.staticAllow).toHaveLength(0)
       const written = JSON.parse(readFileSync(userPath, 'utf8')) as RulesFile
       expect(written.directoryDelete.length).toBeGreaterThan(0)
       expect(written.staticAllow).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads default rules from the .dsh copy instead of the source file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
+    try {
+      const userPath = join(dir, 'rules.json')
+      const defaultPath = join(dir, 'defaults.json')
+      provisionDefaultRulesFile(defaultPath)
+      const custom: RulesFile = {
+        version: 1,
+        staticAllow: [{ pattern: 'my-custom-allow', reason: 'from .dsh defaults' }],
+        hardDeny: [],
+        directoryDelete: [],
+        userConfirmed: [],
+        cacheable: [],
+        alwaysReview: [],
+        sensitivePaths: [],
+      }
+      writeFileSync(defaultPath, JSON.stringify(custom))
+      writeFileSync(userPath, JSON.stringify({ version: 1 } as unknown as RulesFile))
+
+      const loaded = loadRules(userPath, defaultPath)
+      expect(loaded.staticAllow).toEqual([{ pattern: 'my-custom-allow', reason: 'from .dsh defaults' }])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

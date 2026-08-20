@@ -105,6 +105,7 @@ export interface FileTrackerResult {
 
 export interface GuardConfig {
   rulesPath: string
+  defaultRulesPath: string
   cachePath: string
   provider: string
   model: string

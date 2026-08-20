@@ -26,6 +26,7 @@ class StubReviewer implements LlmReviewer {
 function makeConfig(overrides: Partial<GuardConfig> = {}): GuardConfig {
   return {
     rulesPath: '~/.dsh/auto-guard/rules.json',
+    defaultRulesPath: '~/.dsh/auto-guard/defaults.json',
     cachePath: '~/.dsh/auto-guard/cache.json',
     provider: 'deepseek',
     model: 'deepseek-v4-flash',

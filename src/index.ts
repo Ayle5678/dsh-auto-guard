@@ -24,6 +24,7 @@ export const inject = ['tools', 'permissionPresets']
 
 const DEFAULT_CONFIG: GuardConfig = {
   rulesPath: '~/.dsh/auto-guard/rules.json',
+  defaultRulesPath: '~/.dsh/auto-guard/defaults.json',
   cachePath: '~/.dsh/auto-guard/cache.json',
   provider: 'deepseek',
   model: 'deepseek-v4-flash',
@@ -48,7 +49,7 @@ interface PermissionPresetsLike {
 
 export function apply(ctx: Context, patchConfig: Partial<GuardConfig> = {}): void {
   const config: GuardConfig = { ...DEFAULT_CONFIG, ...patchConfig }
-  const rules = loadRules(expandHome(config.rulesPath))
+  const rules = loadRules(expandHome(config.rulesPath), expandHome(config.defaultRulesPath))
   const sessionCache = new SessionLruCache(config.sessionCacheSize)
   const persistentCache = new PersistentCache(expandHome(config.cachePath))
   const llmReviewer = new DshLlmReviewer(ctx, config)

@@ -116,8 +116,9 @@ credentials.json
 
 ## 9. 规则与持久化
 
-- 插件自带 `defaults/rules.json`。
-- 首次运行复制到 `~/.dsh/auto-guard/rules.json`，之后以用户文件为权威；升级时用户文件缺失的新增字段会从默认规则合并补齐并回写，不覆盖已有字段。
+- 插件自带 `defaults/rules.json` 作为种子。
+- 首次运行复制到 `~/.dsh/auto-guard/defaults.json`，之后插件读取这份 `.dsh` 副本，不再从源码读取；用户可以直接修改这份默认白名单。
+- `~/.dsh/auto-guard/rules.json` 是用户覆盖规则文件；字段缺失时从 `defaults.json` 合并补齐并回写，不覆盖已有字段。
 - 用户规则文件可覆盖默认分类、白名单、黑名单、敏感路径、用户确认放行规则。
 - 持久化缓存放在 `~/.dsh/auto-guard/cache.json`，按 workspace 隔离。
 - `cordis.patch.yml` 只负责挂载插件和少量运行配置（路径、provider/model、TTL 等），不承载全部规则。
@@ -135,6 +136,7 @@ credentials.json
   name: './src/index.ts'
   config:
     rulesPath: '~/.dsh/auto-guard/rules.json'
+    defaultRulesPath: '~/.dsh/auto-guard/defaults.json'
     cachePath: '~/.dsh/auto-guard/cache.json'
     provider: 'deepseek'
     model: 'deepseek-v4-flash'

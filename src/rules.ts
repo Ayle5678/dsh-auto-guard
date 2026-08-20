@@ -2,8 +2,11 @@
  * Rule file loading, defaults provisioning, pattern matching and command
  * classification.
  *
- * Rules live outside the repo: defaults are copied to the user rules file on
- * first run and afterwards only the user file is read.
+ * Rules live outside the repo:
+ *  - `defaults.json` is an editable copy of the shipped defaults in the user's
+ *    `.dsh` directory; the plugin reads this copy, not the source file.
+ *  - `rules.json` is the user override file; fields it does not define are
+ *    filled from `defaults.json`.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -13,18 +16,31 @@ import type { CommandCategory, PatternRule, RulesFile } from './types.ts'
 export const RULES_ROOT = 'defaults'
 export const DEFAULT_RULES_FILE = join(import.meta.dirname, '..', RULES_ROOT, 'rules.json')
 
-/** Read the shipped default rules. Throws when the bundled file is missing. */
-export function readDefaults(): RulesFile {
-  const raw = readFileSync(DEFAULT_RULES_FILE, 'utf8')
+/** Read the shipped default rules (seed only; runtime reads the .dsh copy). */
+export function readDefaults(defaultPath?: string): RulesFile {
+  const raw = readFileSync(defaultPath ?? DEFAULT_RULES_FILE, 'utf8')
   return JSON.parse(raw) as RulesFile
 }
 
-/** Copy the shipped defaults to a user path on first run (no-op after that). */
+/** Copy the shipped defaults to a `.dsh` path on first run (no-op after that). */
+export function provisionDefaultRulesFile(defaultPath: string): void {
+  if (existsSync(defaultPath)) return
+  mkdirSync(dirname(defaultPath), { recursive: true })
+  const defaults = JSON.stringify(readDefaults(), null, 2)
+  writeFileSync(defaultPath, `${defaults}\n`, { encoding: 'utf8', flag: 'wx' })
+}
+
+function emptyRules(): RulesFile {
+  // The user override file is intentionally sparse: absent fields are filled
+  // from the .dsh defaults by mergeMissingRuleFields.
+  return { version: 1 } as RulesFile
+}
+
+/** Create an empty user override file on first run (no-op after that). */
 export function provisionRulesFile(userPath: string): void {
   if (existsSync(userPath)) return
   mkdirSync(dirname(userPath), { recursive: true })
-  const defaults = JSON.stringify(readDefaults(), null, 2)
-  writeFileSync(userPath, `${defaults}\n`, { encoding: 'utf8', flag: 'wx' })
+  writeFileSync(userPath, `${JSON.stringify(emptyRules(), null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
 }
 
 /**
@@ -52,10 +68,18 @@ export function mergeMissingRuleFields(defaults: RulesFile, user: RulesFile): bo
   return changed
 }
 
-/** Load rules, copying defaults first when the user file is missing. */
-export function loadRules(userPath: string): RulesFile {
+/**
+ * Load the effective rules.
+ *
+ * The `.dsh` defaults file is provisioned from the shipped source on first
+ * run; afterwards the plugin reads that `.dsh` copy. The user override file is
+ * merged over it for any missing top-level fields.
+ */
+export function loadRules(userPath: string, defaultPath?: string): RulesFile {
+  const defaultsPath = defaultPath ?? DEFAULT_RULES_FILE
+  provisionDefaultRulesFile(defaultsPath)
   provisionRulesFile(userPath)
-  const defaults = readDefaults()
+  const defaults = readDefaults(defaultsPath)
   const raw = readFileSync(userPath, 'utf8')
   const user = JSON.parse(raw) as RulesFile
   if (mergeMissingRuleFields(defaults, user)) {
