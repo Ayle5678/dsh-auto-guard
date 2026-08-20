@@ -39,7 +39,7 @@ const DEFAULT_CONFIG: GuardConfig = {
   notifyLlmDecision: true,
   fileTrackerDefault: 'ask',
   fileTrackerWindowSec: 5,
-  sessionCacheSize: 128,
+  sessionCacheSize: 256,
 }
 
 /** A minimal structural view of the permission-presets service. */
