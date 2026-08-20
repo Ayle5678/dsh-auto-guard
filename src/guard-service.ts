@@ -9,7 +9,7 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { buildSessionKey, buildWorkspaceKey, entryForDecision, PersistentCache, SessionLruCache, ttlForRisk, type AllowDenyDecision, type CacheEntry } from './cache.ts'
-import { expandHome, normalizeCommand, splitShellCommand } from './command.ts'
+import { expandHome, isStateChangingCommand, normalizeCommand, splitShellCommand } from './command.ts'
 import { FileTracker } from './file-tracker.ts'
 import type { LlmReviewer } from './llm.ts'
 import type { RiskLevel } from './types.ts'
@@ -177,6 +177,13 @@ export class GuardService {
           return this.decideDirectoryDelete(request, command)
         }
       }
+    }
+
+    // Environment/shell state changers (export, umask, trap, cd, git config,
+    // etc.) can hijack later subcommands, so the whole compound is reviewed by
+    // the LLM instead of approving subcommands independently.
+    if (segments.some((segment) => isStateChangingCommand(segment))) {
+      return this.llmDecision(request, { command }, 'llm')
     }
 
     let sawLlm = false

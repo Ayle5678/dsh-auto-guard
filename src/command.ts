@@ -84,6 +84,45 @@ export function splitShellCommand(command: string, splitPipes = false): string[]
   return parts.filter((part) => part.length > 0)
 }
 
+const STATE_CHANGING_PATTERNS: RegExp[] = [
+  /^export(?:\s|$)/i,
+  /^unset(?:\s|$)/i,
+  /^env(?:\s|$)/i,
+  /^set(?:\s|$)/i,
+  /^setopt(?:\s|$)/i,
+  /^shopt(?:\s|$)/i,
+  /^alias(?:\s|$)/i,
+  /^unalias(?:\s|$)/i,
+  /^umask(?:\s|$)/i,
+  /^ulimit(?:\s|$)/i,
+  /^trap(?:\s|$)/i,
+  /^readonly(?:\s|$)/i,
+  /^typeset(?:\s|$)/i,
+  /^declare(?:\s|$)/i,
+  /^local(?:\s|$)/i,
+  /^cd(?:\s|$)/i,
+  /^pushd(?:\s|$)/i,
+  /^popd(?:\s|$)/i,
+  /^source(?:\s|$)/i,
+  /^\.(?:\s|$)/i,
+  /^exec(?:\s|$)/i,
+  /^hash(?:\s|$)/i,
+  /^git\s+config(?:\s|$)/i,
+  /^npm\s+config(?:\s|$)/i,
+  /^pnpm\s+config(?:\s|$)/i,
+  /^yarn\s+config(?:\s|$)/i,
+]
+
+/**
+ * Detect commands that change shell/environment state and can therefore affect
+ * how a later subcommand is resolved or executed (PATH/LD_PRELOAD hijacking,
+ * traps, aliases, config changes, etc.).
+ */
+export function isStateChangingCommand(command: string): boolean {
+  const normalized = normalizeCommand(command)
+  return STATE_CHANGING_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
 function readStringArg(value: unknown, key: string): string | undefined {
   if (typeof value === 'object' && value !== null && key in value) {
     const raw: unknown = (value as Record<string, unknown>)[key]

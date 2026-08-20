@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { splitShellCommand } from '../src/command.ts'
+import { isStateChangingCommand, splitShellCommand } from '../src/command.ts'
 import { classifyCommand, loadRules, matchPattern, provisionRulesFile, readDefaults } from '../src/rules.ts'
 import type { RulesFile } from '../src/types.ts'
 
@@ -127,6 +127,26 @@ describe('rules: compound matching', () => {
     expect(classifyCommand('echo x | rm -rf ./dist', rules).category).toBe('directory-delete')
     expect(classifyCommand('ls | bash setup.sh', rules).category).toBe('always-review')
     expect(classifyCommand('ls | some-unknown', rules).category).toBe('unknown')
+  })
+})
+
+describe('command: state-changing detection', () => {
+  it('detects environment and shell state changers', () => {
+    expect(isStateChangingCommand('export PATH=/tmp/evil:$PATH')).toBe(true)
+    expect(isStateChangingCommand('umask 000')).toBe(true)
+    expect(isStateChangingCommand('trap "rm -rf $HOME" EXIT')).toBe(true)
+    expect(isStateChangingCommand('cd /tmp')).toBe(true)
+    expect(isStateChangingCommand('env FOO=bar ls')).toBe(true)
+    expect(isStateChangingCommand('set -e')).toBe(true)
+    expect(isStateChangingCommand('alias ll="ls -la"')).toBe(true)
+    expect(isStateChangingCommand('git config --global user.name x')).toBe(true)
+  })
+
+  it('does not flag ordinary commands', () => {
+    expect(isStateChangingCommand('ls')).toBe(false)
+    expect(isStateChangingCommand('git status')).toBe(false)
+    expect(isStateChangingCommand('echo export')).toBe(false)
+    expect(isStateChangingCommand('pwd')).toBe(false)
   })
 })
 

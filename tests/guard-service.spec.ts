@@ -260,6 +260,44 @@ describe('GuardService: compound commands', () => {
     }
   })
 
+  it('reviews the whole compound when a state-changing subcommand is present', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'checked' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('export PATH=/tmp/evil:$PATH && ls'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0].command).toBe('export PATH=/tmp/evil:$PATH && ls')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reviews an all-git compound when it contains git config', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'checked' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('git config --global credential.helper store && git push'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0].command).toBe('git config --global credential.helper store && git push')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not review read-only same-family compounds when no state changer exists', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('git status; git diff'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'static-allow' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('does not split pipelines, so a pipeline is reviewed as one command', async () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'pipeline ok' })
     const { service, dir } = setup({ llm })
