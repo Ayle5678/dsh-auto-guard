@@ -27,11 +27,41 @@ export function provisionRulesFile(userPath: string): void {
   writeFileSync(userPath, `${defaults}\n`, { encoding: 'utf8', flag: 'wx' })
 }
 
+/**
+ * Merge default rule fields into a user rules file for fields the user file is
+ * missing. User-owned fields are never overwritten. Returns true when the user
+ * file was changed and should be written back.
+ */
+export function mergeMissingRuleFields(defaults: RulesFile, user: RulesFile): boolean {
+  let changed = false
+  const keys: Array<keyof RulesFile> = [
+    'staticAllow',
+    'hardDeny',
+    'directoryDelete',
+    'userConfirmed',
+    'cacheable',
+    'alwaysReview',
+    'sensitivePaths',
+  ]
+  for (const key of keys) {
+    if (!Array.isArray(user[key])) {
+      ;(user as unknown as Record<string, unknown>)[key] = defaults[key]
+      changed = true
+    }
+  }
+  return changed
+}
+
 /** Load rules, copying defaults first when the user file is missing. */
 export function loadRules(userPath: string): RulesFile {
   provisionRulesFile(userPath)
+  const defaults = readDefaults()
   const raw = readFileSync(userPath, 'utf8')
-  return JSON.parse(raw) as RulesFile
+  const user = JSON.parse(raw) as RulesFile
+  if (mergeMissingRuleFields(defaults, user)) {
+    writeFileSync(userPath, `${JSON.stringify(user, null, 2)}\n`, { encoding: 'utf8' })
+  }
+  return user
 }
 
 function globToRegExp(pattern: string): RegExp {
@@ -40,14 +70,14 @@ function globToRegExp(pattern: string): RegExp {
     .split('*')
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('.*')
-  return new RegExp(`^${escaped}$`)
+  return new RegExp(`^${escaped}$`, 'i')
 }
 
 /** Match a normalized command against a single rule pattern. */
 export function matchPattern(command: string, pattern: string): boolean {
   const normalizedCommand = normalizeCommand(command)
   const normalizedPattern = normalizeCommand(pattern)
-  if (!normalizedPattern.includes('*')) return normalizedCommand === normalizedPattern
+  if (!normalizedPattern.includes('*')) return normalizedCommand.toLowerCase() === normalizedPattern.toLowerCase()
   return globToRegExp(normalizedPattern).test(normalizedCommand)
 }
 
@@ -72,6 +102,9 @@ export function classifyCommand(command: string, rules: RulesFile): Classificati
 
   const hardDeny = matchRule(normalized, rules.hardDeny)
   if (hardDeny) return { category: 'hard-deny', rule: hardDeny }
+
+  const directoryDelete = matchRule(normalized, rules.directoryDelete)
+  if (directoryDelete) return { category: 'directory-delete', rule: directoryDelete }
 
   const alwaysReview = matchRule(normalized, rules.alwaysReview)
   if (alwaysReview) return { category: 'always-review', rule: alwaysReview }

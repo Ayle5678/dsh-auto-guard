@@ -6,11 +6,14 @@
  * it. All I/O (rules, caches, LLM, file system) is injected so unit tests never
  * touch the network or real home directory.
  */
+import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { buildSessionKey, buildWorkspaceKey, entryForDecision, PersistentCache, SessionLruCache, ttlForRisk, type AllowDenyDecision, type CacheEntry } from './cache.ts'
 import { expandHome, normalizeCommand } from './command.ts'
 import { FileTracker } from './file-tracker.ts'
 import type { LlmReviewer } from './llm.ts'
 import type { RiskLevel } from './types.ts'
+import type { Classification } from './rules.ts'
 import type { Decision, GuardConfig, GuardRequest, LlmReviewResult } from './types.ts'
 import { classifyCommand } from './rules.ts'
 import { matchesSensitivePath } from './sensitive-path.ts'
@@ -31,6 +34,7 @@ export class GuardService {
   private readonly persistentCache: PersistentCache
   private readonly llmReviewer: LlmReviewer
   private readonly fileTracker: FileTracker
+  private readonly pendingDirectoryDeletes = new Map<string, { deniedAt: number }>()
 
   constructor(deps: GuardDeps) {
     this.config = deps.config
@@ -107,6 +111,18 @@ export class GuardService {
     if (classification.category === 'hard-deny') {
       return { kind: 'deny', source: 'hard-deny', category: 'hard-deny', reason: classification.rule?.reason ?? 'Blocked by absolute blacklist' }
     }
+    if (classification.category === 'directory-delete') {
+      return this.decideDirectoryDelete(request, command)
+    }
+    if (this.isRemoveItem(command)) {
+      const targetType = await this.removeItemTargetType(request, command)
+      if (targetType === 'directory') {
+        return this.decideDirectoryDelete(request, command)
+      }
+      if (targetType === 'unknown') {
+        return this.llmDecision(request, { command }, 'llm')
+      }
+    }
     if (classification.category === 'static-allow') {
       return { kind: 'allow', source: 'static-allow', category: 'static-allow', reason: classification.rule?.reason }
     }
@@ -130,6 +146,114 @@ export class GuardService {
     }
 
     return decision
+  }
+
+  private async decideDirectoryDelete(request: GuardRequest, command: string): Promise<Decision> {
+    const key = buildSessionKey(request.session, request.workspace, command.toLowerCase())
+    const pending = this.pendingDirectoryDeletes.get(key)
+    if (!pending) {
+      this.pendingDirectoryDeletes.set(key, { deniedAt: Date.now() })
+      return {
+        kind: 'deny',
+        source: 'directory-delete',
+        category: 'directory-delete',
+        reason: 'Directory deletion requires a reason. Reply with [删除理由] <reason>, then retry the same command.',
+      }
+    }
+
+    const reason = this.extractDeletionReason(request.events, pending.deniedAt)
+    if (!reason) {
+      return {
+        kind: 'deny',
+        source: 'directory-delete',
+        category: 'directory-delete',
+        reason: 'No [删除理由] found after the previous denial. Reply with [删除理由] <reason>, then retry the same command.',
+      }
+    }
+
+    const decision = await this.llmDecision(
+      request,
+      { command, deletionReason: reason, reasoningEffort: 'high' },
+      'llm',
+    )
+    this.pendingDirectoryDeletes.delete(key)
+
+    if (decision.kind === 'allow') {
+      return { ...decision, source: 'directory-delete', category: 'directory-delete' }
+    }
+    return {
+      kind: 'ask',
+      source: 'directory-delete',
+      category: 'directory-delete',
+      risk: decision.risk,
+      reason: decision.reason ?? 'Directory deletion requires human confirmation',
+    }
+  }
+
+  private isRemoveItem(command: string): boolean {
+    return /\bremove-item\b/i.test(command)
+  }
+
+  private async removeItemTargetType(request: GuardRequest, command: string): Promise<'directory' | 'file' | 'unknown'> {
+    const target = this.extractRemoveItemPath(command)
+    if (!target) return 'unknown'
+    const absolute = resolve(request.workspace ?? process.cwd(), target)
+    try {
+      const info = await stat(absolute)
+      return info.isDirectory() ? 'directory' : 'file'
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  private extractRemoveItemPath(command: string): string | undefined {
+    const match = /\bremove-item\b/i.exec(command)
+    if (!match) return undefined
+    const rest = command.slice(match.index + match[0].length).trim()
+    const stripQuotes = (value: string): string => value.replace(/^["']|["']$/g, '')
+    const quotedPath = /(?:^|\s)(?:-path|-literalpath)\s+("(?:[^"]*)"|'(?:[^']*)')/i.exec(rest)
+    if (quotedPath) return stripQuotes(quotedPath[1])
+    const unquotedPath = /(?:^|\s)(?:-path|-literalpath)\s+([^\s;"'|&]+)/i.exec(rest)
+    if (unquotedPath) return unquotedPath[1]
+    const tokens = rest.match(/("(?:[^"]*)"|'(?:[^']*)'|[^\s;"'|&]+)/g) ?? []
+    for (const token of tokens) {
+      const value = stripQuotes(token)
+      if (value && !value.startsWith('-')) return value
+    }
+    return undefined
+  }
+
+  private extractDeletionReason(events: readonly unknown[] | undefined, afterTime: number): string | undefined {
+    if (!Array.isArray(events)) return undefined
+    for (const event of events) {
+      if (typeof event !== 'object' || event === null) continue
+      const candidate = event as { type?: unknown; time?: unknown; data?: unknown }
+      if (candidate.type !== 'assistant/message') continue
+      if (typeof candidate.time !== 'number' || candidate.time <= afterTime) continue
+      const text = this.messageText(candidate.data)
+      const markerIndex = text.indexOf('[删除理由]')
+      if (markerIndex >= 0) {
+        const reason = text.slice(markerIndex + '[删除理由]'.length).trim()
+        if (reason) return reason.slice(0, 2800)
+      }
+    }
+    return undefined
+  }
+
+  private messageText(data: unknown): string {
+    if (typeof data !== 'object' || data === null) return ''
+    const message = (data as { message?: unknown }).message
+    if (typeof message !== 'object' || message === null) return ''
+    const content = (message as { content?: unknown }).content
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .map((block) => {
+        if (typeof block !== 'object' || block === null) return ''
+        const textBlock = block as { type?: unknown; text?: unknown }
+        return textBlock.type === 'text' && typeof textBlock.text === 'string' ? textBlock.text : ''
+      })
+      .join('')
   }
 
   private cacheHit(request: GuardRequest, command: string): Decision | undefined {
@@ -177,12 +301,14 @@ export class GuardService {
     return { kind: 'ask', source: 'file-tracker', reason: `Write-then-execute detected on sensitive script ${scriptPath}; please confirm` }
   }
 
-  private async llmDecision(request: GuardRequest, ctx: { command: string; script?: string }, source: 'llm' | 'file-tracker'): Promise<Decision> {
+  private async llmDecision(request: GuardRequest, ctx: { command: string; script?: string; deletionReason?: string; reasoningEffort?: string }, source: 'llm' | 'file-tracker'): Promise<Decision> {
     try {
       const result = await this.llmReviewer.review({
         command: ctx.command,
         workspace: request.workspace,
         script: ctx.script,
+        deletionReason: ctx.deletionReason,
+        reasoningEffort: ctx.reasoningEffort,
         signal: request.signal,
       })
       return this.fromLlm(result, source)

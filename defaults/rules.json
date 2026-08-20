@@ -52,6 +52,60 @@
       "reason": "Appending to system files is always denied"
     }
   ],
+  "directoryDelete": [
+    {
+      "pattern": "cmd /c rd *",
+      "reason": "Windows directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "cmd /c rmdir *",
+      "reason": "Windows directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "rd *",
+      "reason": "Windows directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "rmdir *",
+      "reason": "Windows directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Remove-Item *recurse*",
+      "reason": "PowerShell recursive delete needs agent reason and high review"
+    },
+    {
+      "pattern": "[System.IO.Directory]::Delete*",
+      "reason": ".NET directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Start-Process *Remove-Item*",
+      "reason": "Nested PowerShell delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Start-Process *rmdir*",
+      "reason": "Nested cmd directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Start-Process *rd /s*",
+      "reason": "Nested cmd recursive delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Start-Process *cmd*rd*",
+      "reason": "Nested cmd directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "Start-Process *cmd*rmdir*",
+      "reason": "Nested cmd directory delete needs agent reason and high review"
+    },
+    {
+      "pattern": "rm -rf *",
+      "reason": "Recursive delete needs agent reason and high review"
+    },
+    {
+      "pattern": "rm -fr *",
+      "reason": "Recursive delete needs agent reason and high review"
+    }
+  ],
   "userConfirmed": [
     {
       "pattern": "git push",
@@ -60,20 +114,12 @@
   ],
   "cacheable": [
     {
-      "pattern": "npm install",
-      "reason": "Package installation is low-risk when approved"
-    },
-    {
       "pattern": "npm run build",
       "reason": "Project build is low-risk when approved"
     },
     {
       "pattern": "npm test",
       "reason": "Project tests are low-risk when approved"
-    },
-    {
-      "pattern": "pnpm install",
-      "reason": "Package installation is low-risk when approved"
     },
     {
       "pattern": "pnpm run build",
@@ -116,6 +162,78 @@
     {
       "pattern": "git add --all",
       "reason": "Staging everything always needs review"
+    },
+    {
+      "pattern": "Invoke-Expression*",
+      "reason": "Dynamic code execution always needs review"
+    },
+    {
+      "pattern": "iex *",
+      "reason": "Dynamic code execution alias always needs review"
+    },
+    {
+      "pattern": "Start-Process*",
+      "reason": "Process start always needs review"
+    },
+    {
+      "pattern": "Start-Job*",
+      "reason": "Background job start always needs review"
+    },
+    {
+      "pattern": "Start-ThreadJob*",
+      "reason": "Background thread job start always needs review"
+    },
+    {
+      "pattern": "[System.Diagnostics.Process]::Start*",
+      "reason": ".NET process start always needs review"
+    },
+    {
+      "pattern": "powershell -Command*",
+      "reason": "Nested PowerShell execution always needs review"
+    },
+    {
+      "pattern": "pwsh -Command*",
+      "reason": "Nested PowerShell execution always needs review"
+    },
+    {
+      "pattern": "Set-ExecutionPolicy*",
+      "reason": "Execution policy changes always need review"
+    },
+    {
+      "pattern": "npm install*",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "npm ci*",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "npm add *",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "pnpm install*",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "pnpm add *",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "pnpm ci*",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "yarn install*",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "yarn add *",
+      "reason": "Dependency install always needs review"
+    },
+    {
+      "pattern": "yarn",
+      "reason": "Yarn install always needs review"
     }
   ],
   "sensitivePaths": [

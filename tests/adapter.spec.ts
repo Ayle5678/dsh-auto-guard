@@ -32,6 +32,17 @@ describe('adapter: toGuardRequest', () => {
     expect(toGuardRequest(exec('read', { path: '/x' }))).toBeUndefined()
     expect(toGuardRequest(exec('bash', {}))).toBeUndefined()
   })
+
+  it('passes session events through for reason extraction', () => {
+    const events = [{ type: 'assistant/message', time: 1, data: { message: { content: [] } } }]
+    const execution = {
+      name: 'pwsh',
+      arguments: { command: 'Remove-Item -Recurse .\\dir' },
+      signal: new AbortController().signal,
+      agent: { session: { id: 's1', header: { cwd: '/w' }, events } },
+    }
+    expect(toGuardRequest(execution)).toMatchObject({ events })
+  })
 })
 
 describe('notify-text', () => {

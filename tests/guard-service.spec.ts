@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersistentCache, SessionLruCache } from '../src/cache.ts'
@@ -111,9 +111,9 @@ describe('GuardService: caches', () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'approved' })
     const { service, dir } = setup({ llm })
     try {
-      const first = await service.decide(shell('npm install'))
+      const first = await service.decide(shell('npm run build'))
       expect(first).toMatchObject({ source: 'llm', kind: 'allow' })
-      const second = await service.decide(shell('npm install'))
+      const second = await service.decide(shell('npm run build'))
       expect(second).toMatchObject({ source: 'session-cache', cached: true, reason: 'approved' })
       expect(llm.calls).toHaveLength(1)
     } finally {
@@ -139,8 +139,8 @@ describe('GuardService: caches', () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'high', reason: 'risky' })
     const { service, dir } = setup({ llm })
     try {
-      await service.decide(shell('npm install'))
-      const d = await service.decide(shell('npm install'))
+      await service.decide(shell('npm run build'))
+      const d = await service.decide(shell('npm run build'))
       expect(d.source).toBe('llm')
       expect(llm.calls).toHaveLength(2)
     } finally {
@@ -160,6 +160,25 @@ describe('GuardService: caches', () => {
     }
   })
 
+  it('never caches dynamic execution or dependency installs', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'ok' })
+    const { service, dir } = setup({ llm })
+    try {
+      for (const command of [
+        'Invoke-Expression "Write-Output test"',
+        'Start-Process powershell -Command "echo hi"',
+        'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force',
+        'npm install is-number --no-audit',
+      ]) {
+        await service.decide(shell(command))
+        await service.decide(shell(command))
+      }
+      expect(llm.calls).toHaveLength(8)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('never caches unknown commands', async () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'ok' })
     const { service, dir } = setup({ llm })
@@ -167,6 +186,176 @@ describe('GuardService: caches', () => {
       await service.decide(shell('weird-tool --flag'))
       await service.decide(shell('weird-tool --flag'))
       expect(llm.calls).toHaveLength(2)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('GuardService: directory delete review flow', () => {
+  function assistantEvent(time: number, text: string) {
+    return {
+      type: 'assistant/message',
+      time,
+      data: { message: { content: [{ type: 'text', text }] } },
+    }
+  }
+
+  it('denies the first directory delete without a reason and does not call the LLM', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('cmd /c rd /s /q .\\dir'))
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('still denies when the retry has no [删除理由] marker', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      await service.decide(shell('cmd /c rd /s /q .\\dir'))
+      const d = await service.decide(shell('cmd /c rd /s /q .\\dir', {
+        events: [assistantEvent(Date.now() + 1000, '我想清理一下目录')],
+      }))
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('extracts [删除理由] and sends command + reason to a high-reasoning review', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'safe to delete' })
+    const { service, dir } = setup({ llm })
+    try {
+      await service.decide(shell('cmd /c rd /s /q .\\dir'))
+      const d = await service.decide(shell('cmd /c rd /s /q .\\dir', {
+        events: [assistantEvent(Date.now() + 1000, '无关文本 [删除理由] 需要清理构建产物')],
+      }))
+      expect(d).toMatchObject({ kind: 'allow', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0]).toMatchObject({
+        command: 'cmd /c rd /s /q .\\dir',
+        deletionReason: '需要清理构建产物',
+        reasoningEffort: 'high',
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('turns a high-review deny into a human ask', async () => {
+    const llm = new StubReviewer({ decision: 'deny', risk: 'high', reason: 'not safe' })
+    const { service, dir } = setup({ llm })
+    try {
+      await service.decide(shell('rm -rf ./dist'))
+      const d = await service.decide(shell('rm -rf ./dist', {
+        events: [assistantEvent(Date.now() + 1000, '[删除理由] 清理构建产物')],
+      }))
+      expect(d).toMatchObject({ kind: 'ask', source: 'directory-delete' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('turns a high-review failure into a human ask even when onTimeout is deny', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' }, new Error('boom'))
+    const { service, dir } = setup({ llm })
+    try {
+      await service.decide(shell('cmd /c rmdir /s /q .\\dir'))
+      const d = await service.decide(shell('cmd /c rmdir /s /q .\\dir', {
+        events: [assistantEvent(Date.now() + 1000, '[删除理由] 清理目录')],
+      }))
+      expect(d).toMatchObject({ kind: 'ask', source: 'directory-delete' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('GuardService: Remove-Item runtime directory detection', () => {
+  it('routes a non-recursive Remove-Item targeting a directory into the directory delete flow', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-guard-rm-'))
+    try {
+      mkdirSync(join(ws, 'target-dir'))
+      const { service, dir } = setup({ llm })
+      try {
+        const d = await service.decide(shell('Remove-Item .\\target-dir', { workspace: ws }))
+        expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+        expect(llm.calls).toHaveLength(0)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  it('skips switches before the path for Remove-Item', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-guard-rm-'))
+    try {
+      mkdirSync(join(ws, 'target-dir'))
+      const { service, dir } = setup({ llm })
+      try {
+        const d = await service.decide(shell('Remove-Item -Force .\\target-dir', { workspace: ws }))
+        expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+        expect(llm.calls).toHaveLength(0)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  it('handles quoted directory paths with spaces', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-guard-rm-'))
+    try {
+      mkdirSync(join(ws, 'My Dir'))
+      const { service, dir } = setup({ llm })
+      try {
+        const d = await service.decide(shell('Remove-Item "My Dir"', { workspace: ws }))
+        expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+        expect(llm.calls).toHaveLength(0)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a non-recursive Remove-Item targeting a file on the normal path', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'file delete ok' })
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-guard-rm-'))
+    try {
+      writeFileSync(join(ws, 'target-file.txt'), 'x')
+      const { service, dir } = setup({ llm })
+      try {
+        const d = await service.decide(shell('Remove-Item .\\target-file.txt', { workspace: ws }))
+        expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  it('treats a non-recursive Remove-Item with an unstat-able target as normal review', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'unknown target ok' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('Remove-Item .\\does-not-exist', { workspace: dir }))
+      expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

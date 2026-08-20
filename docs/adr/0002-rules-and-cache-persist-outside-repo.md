@@ -1,3 +1,3 @@
 # 规则与缓存持久化在用户目录，不进入项目仓库
 
-插件默认规则随包分发，首次运行复制到 `~/.dsh/auto-guard/rules.json`，之后只读用户文件；持久化缓存也放在 `~/.dsh/auto-guard/cache.json`，按 workspace 隔离。这样用户可完全控制规则、避免敏感信息随项目/插件上传 GitHub，并为未来 Web UI 提供单一读写入口。
+插件默认规则随包分发，首次运行复制到 `~/.dsh/auto-guard/rules.json`，之后以用户文件为权威；持久化缓存也放在 `~/.dsh/auto-guard/cache.json`，按 workspace 隔离。升级时不会覆盖用户已有字段；若用户文件缺少新增字段，会从默认规则合并补齐并回写。这样用户可完全控制规则、避免敏感信息随项目/插件上传 GitHub，并为未来 Web UI 提供单一读写入口。

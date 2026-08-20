@@ -12,6 +12,7 @@ export type RiskLevel = 'low' | 'medium' | 'high'
 export type CommandCategory =
   | 'static-allow'
   | 'hard-deny'
+  | 'directory-delete'
   | 'user-confirmed'
   | 'cacheable'
   | 'always-review'
@@ -20,6 +21,7 @@ export type CommandCategory =
 export type DecisionSource =
   | 'static-allow'
   | 'hard-deny'
+  | 'directory-delete'
   | 'user-confirmed'
   | 'session-cache'
   | 'persistent-cache'
@@ -53,6 +55,7 @@ export interface RulesFile {
   version: 1
   staticAllow: PatternRule[]
   hardDeny: PatternRule[]
+  directoryDelete: PatternRule[]
   userConfirmed: PatternRule[]
   cacheable: PatternRule[]
   alwaysReview: PatternRule[]
@@ -78,6 +81,8 @@ export interface GuardRequest {
   content?: string
   /** Optional cancellation signal forwarded to LLM calls. */
   signal?: AbortSignal
+  /** Session event log, used only to extract the agent-authored deletion reason. */
+  events?: readonly unknown[]
 }
 
 export interface LlmReviewResult {

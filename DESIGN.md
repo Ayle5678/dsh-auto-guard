@@ -43,15 +43,16 @@
 |---|---|---|---|
 | 静态白名单 | 规则直接放行 | `ls`、`pwd`、`git status`、`git diff`、`git add <具体文件>`、`git commit` | 不缓存 |
 | 绝对黑名单 | 规则直接拒绝 | `rm -rf /`、`mkfs`、`dd of=/dev/...`、覆盖 `/etc/passwd` | 不缓存 |
+| 目录删除复核 | 要求 agent 理由 + 高思考 LLM 复核，非 allow 转人工 | `cmd /c rd`、`rmdir`、`Remove-Item -Recurse`、`Directory.Delete`、`rm -rf <path>`、`rm -fr <path>` | 不缓存 |
 | 用户确认放行规则 | 用户主动声明永远放行 | `git push` | 不缓存 |
-| 可缓存类 | LLM 批准后按 TTL 缓存 | `npm install`、`npm run build`、`npm test` | 会话级 + 跨会话低风险缓存 |
-| 每次审查类 | 每次都必须 LLM 审查 | `rm -rf <path>`、`curl \| bash`、`bash <script>`、`git add .` / `-A` | 不缓存 |
+| 可缓存类 | LLM 批准后按 TTL 缓存 | `npm run build`、`npm test`、`pnpm run build`、`pnpm test` | 会话级 + 跨会话低风险缓存 |
+| 每次审查类 | 每次都必须 LLM 审查 | `Invoke-Expression`、`Start-Process`、`Set-ExecutionPolicy`、`npm install`、`pnpm add`、`curl \| bash`、`bash <script>`、`git add .` / `-A` | 不缓存 |
 
 `git add .` / `git add -A` 特殊处理：如果 workspace 存在 `.env`、`*.pem`、`*.key`、`credentials` 等敏感文件，直接 ask；否则交给 LLM。
 
 ## 5. LLM 裁决器
 
-- 一次性调用，无额外上下文，不传会话历史/工具输出/Agent 思考。
+- 一次性调用，无额外上下文，不传会话历史/工具输出/Agent 思考；目录删除复核流程除外，该流程会把 agent 用 `[删除理由]` 提供的理由一并交给高思考 LLM。
 - 默认路由：`deepseek / deepseek-v4-flash / reasoningEffort: off`；不可用时 fallback 到 `deepseek-official / deepseek-v4-flash / off`。
 - 固定提示词，要求输出严格 JSON：
 
@@ -113,7 +114,7 @@ credentials.json
 ## 9. 规则与持久化
 
 - 插件自带 `defaults/rules.json`。
-- 首次运行复制到 `~/.dsh/auto-guard/rules.json`，之后只读用户文件。
+- 首次运行复制到 `~/.dsh/auto-guard/rules.json`，之后以用户文件为权威；升级时用户文件缺失的新增字段会从默认规则合并补齐并回写，不覆盖已有字段。
 - 用户规则文件可覆盖默认分类、白名单、黑名单、敏感路径、用户确认放行规则。
 - 持久化缓存放在 `~/.dsh/auto-guard/cache.json`，按 workspace 隔离。
 - `cordis.patch.yml` 只负责挂载插件和少量运行配置（路径、provider/model、TTL 等），不承载全部规则。

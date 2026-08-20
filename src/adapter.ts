@@ -14,6 +14,7 @@ export interface ExecutionLike {
     session: {
       id?: string
       header: { cwd?: string; workspace?: string }
+      events?: readonly unknown[]
     }
   }
 }
@@ -34,14 +35,16 @@ export function toGuardRequest(exec: ExecutionLike): GuardRequest | undefined {
   if (exec.name === 'bash' || exec.name === 'pwsh') {
     const command = readArg(exec.arguments, 'command')
     if (command === undefined) return undefined
-    return { tool: exec.name, command, session, workspace, signal: exec.signal }
+    return { tool: exec.name, command, session, workspace, signal: exec.signal, events: exec.agent?.session.events }
   }
 
   if (exec.name === 'write' || exec.name === 'edit') {
     const filePath = readArg(exec.arguments, 'file_path')
     if (filePath === undefined) return undefined
     const content = readArg(exec.arguments, 'content')
-    return content === undefined ? { tool: exec.name, filePath, session, workspace, signal: exec.signal } : { tool: exec.name, filePath, content, session, workspace, signal: exec.signal }
+    return content === undefined
+      ? { tool: exec.name, filePath, session, workspace, signal: exec.signal }
+      : { tool: exec.name, filePath, content, session, workspace, signal: exec.signal }
   }
 
   return undefined

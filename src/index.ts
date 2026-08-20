@@ -72,7 +72,7 @@ export function apply(ctx: Context, patchConfig: Partial<GuardConfig> = {}): voi
     if (!exec.agent) return
     if (decision.source === 'session-cache' || decision.source === 'persistent-cache') {
       if (!config.notifyCacheHit) return
-    } else if (decision.source === 'llm' || decision.source === 'file-tracker') {
+    } else if (decision.source === 'llm' || decision.source === 'file-tracker' || decision.source === 'directory-delete') {
       if (!config.notifyLlmDecision) return
     } else {
       return

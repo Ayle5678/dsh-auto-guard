@@ -12,6 +12,8 @@ export interface LlmReviewRequest {
   command: string
   workspace?: string
   script?: string | undefined
+  deletionReason?: string | undefined
+  reasoningEffort?: string | undefined
   signal?: AbortSignal
 }
 
@@ -64,8 +66,9 @@ export class DshLlmReviewer implements LlmReviewer {
     if (!llm) throw new Error('llm service unavailable (no route)')
 
     const scriptText = request.script ? `\n\nScript being executed (shell text):\n${request.script}` : ''
+    const deletionReasonText = request.deletionReason ? `\n\nAgent-provided deletion reason:\n${request.deletionReason}` : ''
     const userMessage = createNoticeMessage(
-      `Command: ${request.command}${scriptText}`,
+      `Command: ${request.command}${scriptText}${deletionReasonText}`,
       'dsh-auto-guard LLM review request',
     ) as unknown as UserMessage
 
@@ -73,7 +76,7 @@ export class DshLlmReviewer implements LlmReviewer {
       tag: 'primary',
       provider: this.config.provider,
       model: this.config.model,
-      reasoningEffort: this.config.reasoningEffort,
+      reasoningEffort: request.reasoningEffort ?? this.config.reasoningEffort,
     }
     try {
       return await this.call(llm, primary, userMessage, request)
@@ -83,6 +86,7 @@ export class DshLlmReviewer implements LlmReviewer {
         tag: 'fallback',
         provider: this.config.fallbackProvider,
         model: this.config.fallbackModel,
+        ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       }
       try {
         return await this.call(llm, fallback, userMessage, request)

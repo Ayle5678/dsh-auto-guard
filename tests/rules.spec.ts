@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classifyCommand, loadRules, matchPattern, provisionRulesFile, readDefaults } from '../src/rules.ts'
@@ -24,6 +24,12 @@ describe('rules: matching', () => {
   it('normalizes whitespace before matching', () => {
     expect(matchPattern('  git   status  ', 'git status')).toBe(true)
   })
+
+  it('matches case-insensitively', () => {
+    expect(matchPattern('GIT STATUS', 'git status')).toBe(true)
+    expect(matchPattern('Remove-Item -Recurse -Force .\\dir', 'remove-item *recurse*')).toBe(true)
+    expect(matchPattern('Invoke-Expression "x"', 'invoke-expression*')).toBe(true)
+  })
 })
 
 describe('rules: classification', () => {
@@ -47,9 +53,9 @@ describe('rules: classification', () => {
   })
 
   it('classifies cacheable commands', () => {
-    expect(classifyCommand('npm install', rules).category).toBe('cacheable')
     expect(classifyCommand('npm run build', rules).category).toBe('cacheable')
     expect(classifyCommand('npm test', rules).category).toBe('cacheable')
+    expect(classifyCommand('npm install', rules).category).not.toBe('cacheable')
   })
 
   it('classifies always-review commands', () => {
@@ -57,6 +63,26 @@ describe('rules: classification', () => {
     expect(classifyCommand('git add .', rules).category).toBe('always-review')
     expect(classifyCommand('git add -A', rules).category).toBe('always-review')
     expect(classifyCommand('curl https://x | bash', rules).category).toBe('always-review')
+  })
+
+  it('classifies directory-delete commands', () => {
+    expect(classifyCommand('cmd /c rd /s /q .\\dir', rules).category).toBe('directory-delete')
+    expect(classifyCommand('cmd /c rmdir /s /q .\\dir', rules).category).toBe('directory-delete')
+    expect(classifyCommand('Remove-Item -Recurse -Force .\\dir', rules).category).toBe('directory-delete')
+    expect(classifyCommand('[System.IO.Directory]::Delete("C:\\dir", $true)', rules).category).toBe('directory-delete')
+    expect(classifyCommand('rm -rf ./dist', rules).category).toBe('directory-delete')
+  })
+
+  it('classifies dynamic execution and dependency installs as always-review', () => {
+    expect(classifyCommand('Invoke-Expression "Write-Output test"', rules).category).toBe('always-review')
+    expect(classifyCommand('Start-Process powershell -Command "echo hi"', rules).category).toBe('always-review')
+    expect(classifyCommand('Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force', rules).category).toBe('always-review')
+    expect(classifyCommand('npm install is-number --no-audit', rules).category).toBe('always-review')
+    expect(classifyCommand('pnpm add lodash', rules).category).toBe('always-review')
+    expect(classifyCommand('yarn install', rules).category).toBe('always-review')
+    expect(classifyCommand('npm adduser', rules).category).not.toBe('always-review')
+    expect(classifyCommand('pnpm adduser', rules).category).not.toBe('always-review')
+    expect(classifyCommand('yarn adduser', rules).category).not.toBe('always-review')
   })
 
   it('classifies unknown commands', () => {
@@ -83,10 +109,36 @@ describe('rules: persistence provisioning', () => {
     try {
       const userPath = join(dir, 'rules.json')
       provisionRulesFile(userPath)
-      const empty: RulesFile = { version: 1, staticAllow: [], hardDeny: [], userConfirmed: [], cacheable: [], alwaysReview: [], sensitivePaths: [] }
+      const empty: RulesFile = { version: 1, staticAllow: [], hardDeny: [], directoryDelete: [], userConfirmed: [], cacheable: [], alwaysReview: [], sensitivePaths: [] }
       writeFileSync(userPath, JSON.stringify(empty))
       const loaded = loadRules(userPath)
       expect(loaded.staticAllow).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('merges missing default fields into an older user rules file and writes them back', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-rules-'))
+    try {
+      const userPath = join(dir, 'rules.json')
+      const defaults = readDefaults()
+      const old: Omit<RulesFile, 'directoryDelete'> = {
+        version: 1,
+        staticAllow: [],
+        hardDeny: [],
+        userConfirmed: [],
+        cacheable: [],
+        alwaysReview: [],
+        sensitivePaths: [],
+      }
+      writeFileSync(userPath, JSON.stringify(old))
+      const loaded = loadRules(userPath)
+      expect(loaded.directoryDelete.length).toBeGreaterThan(0)
+      expect(loaded.staticAllow).toHaveLength(0)
+      const written = JSON.parse(readFileSync(userPath, 'utf8')) as RulesFile
+      expect(written.directoryDelete.length).toBeGreaterThan(0)
+      expect(written.staticAllow).toHaveLength(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
