@@ -1,6 +1,6 @@
 # dsh-auto-guard
 
-> DSH 插件：类似 Claude Code 中 Auto Mode 的一种命令通过机制，给 full access 加一层 LLM 安全网的自动审批 / 命令守卫。
+> DSH 插件：类似 Claude Code 中 Auto Mode 的一种命令通过机制，给 full access 加一层 LLM 安全网的自动审批 / 命令守卫。目的：1. 降低full-access模式的风险。2. 降低full-access模式使用者的焦虑感。
 
 `Auto Guard` 权限预设 = `danger-full-access` + `ask`，由规则、缓存与一次性 LLM 裁决器代替人工完成大多数审批。
 
