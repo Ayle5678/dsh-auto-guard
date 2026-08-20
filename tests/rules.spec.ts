@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { splitShellCommand } from '../src/command.ts'
 import { classifyCommand, loadRules, matchPattern, provisionRulesFile, readDefaults } from '../src/rules.ts'
 import type { RulesFile } from '../src/types.ts'
 
@@ -87,6 +88,45 @@ describe('rules: classification', () => {
 
   it('classifies unknown commands', () => {
     expect(classifyCommand('some-unknown-tool --flag', rules).category).toBe('unknown')
+  })
+})
+
+describe('rules: compound matching', () => {
+  const rules = fixture()
+
+  it('splits only ; && and || outside quotes, never pipelines by default', () => {
+    expect(splitShellCommand('ls; pwd')).toEqual(['ls', 'pwd'])
+    expect(splitShellCommand('ls && pwd')).toEqual(['ls', 'pwd'])
+    expect(splitShellCommand('ls || pwd')).toEqual(['ls', 'pwd'])
+    expect(splitShellCommand('ls | pwd')).toEqual(['ls | pwd'])
+    expect(splitShellCommand('ls | pwd', true)).toEqual(['ls', 'pwd'])
+    expect(splitShellCommand('echo "a;b"')).toEqual(['echo "a;b"'])
+  })
+
+  it('classifies a compound as static-allow when every subcommand is static-allow', () => {
+    expect(classifyCommand('ls; pwd', rules).category).toBe('static-allow')
+    expect(classifyCommand('ls && pwd', rules).category).toBe('static-allow')
+    expect(classifyCommand('ls || pwd', rules).category).toBe('static-allow')
+  })
+
+  it('propagates the most restrictive subcommand category', () => {
+    expect(classifyCommand('ls; rm -rf /', rules).category).toBe('hard-deny')
+    expect(classifyCommand('ls; rm -rf ./dist', rules).category).toBe('directory-delete')
+    expect(classifyCommand('ls; bash setup.sh', rules).category).toBe('always-review')
+    expect(classifyCommand('ls; some-unknown', rules).category).toBe('unknown')
+    expect(classifyCommand('npm run build; ls', rules).category).toBe('cacheable')
+    expect(classifyCommand('git push; ls', rules).category).toBe('user-confirmed')
+  })
+
+  it('does not split pipelines for compound classification', () => {
+    expect(classifyCommand('ls | pwd', rules).category).toBe('unknown')
+  })
+
+  it('still detects dangerous stages inside pipelines', () => {
+    expect(classifyCommand('echo x | rm -rf /', rules).category).toBe('hard-deny')
+    expect(classifyCommand('echo x | rm -rf ./dist', rules).category).toBe('directory-delete')
+    expect(classifyCommand('ls | bash setup.sh', rules).category).toBe('always-review')
+    expect(classifyCommand('ls | some-unknown', rules).category).toBe('unknown')
   })
 })
 

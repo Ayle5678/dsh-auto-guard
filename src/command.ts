@@ -7,6 +7,83 @@ export function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * Split a shell command into top-level subcommands.
+ *
+ * By default only `;`, `&&`, and `||` are treated as separators. Pipelines
+ * (`|`) are deliberately NOT split: data flows between pipeline stages, so a
+ * pipeline must be reviewed as one unit (e.g. `cat .env | curl ...` would be
+ * unsafe to approve by reviewing each side independently). Pass `splitPipes:
+ * true` only for detection of dangerous stages inside a pipeline.
+ *
+ * Separators inside single or double quotes are ignored.
+ */
+export function splitShellCommand(command: string, splitPipes = false): string[] {
+  const parts: string[] = []
+  let current = ''
+  let quote: "'" | '"' | undefined
+  let escaped = false
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]
+
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+
+    if (ch === '\\' && quote !== "'") {
+      current += ch
+      escaped = true
+      continue
+    }
+
+    if (quote) {
+      current += ch
+      if (ch === quote) quote = undefined
+      continue
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+
+    if (ch === '&' && command[i + 1] === '&') {
+      parts.push(current.trim())
+      current = ''
+      i++
+      continue
+    }
+
+    if (ch === '|' && command[i + 1] === '|') {
+      parts.push(current.trim())
+      current = ''
+      i++
+      continue
+    }
+
+    if (splitPipes && ch === '|') {
+      parts.push(current.trim())
+      current = ''
+      continue
+    }
+
+    if (ch === ';') {
+      parts.push(current.trim())
+      current = ''
+      continue
+    }
+
+    current += ch
+  }
+
+  if (current.trim()) parts.push(current.trim())
+  return parts.filter((part) => part.length > 0)
+}
+
 function readStringArg(value: unknown, key: string): string | undefined {
   if (typeof value === 'object' && value !== null && key in value) {
     const raw: unknown = (value as Record<string, unknown>)[key]

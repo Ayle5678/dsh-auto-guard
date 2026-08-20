@@ -179,13 +179,119 @@ describe('GuardService: caches', () => {
     }
   })
 
-  it('never caches unknown commands', async () => {
+  it('caches low-risk unknown allow decisions for reuse', async () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'ok' })
+    const { service, dir } = setup({ llm })
+    try {
+      const first = await service.decide(shell('weird-tool --flag'))
+      expect(first).toMatchObject({ source: 'llm', kind: 'allow' })
+      const second = await service.decide(shell('weird-tool --flag'))
+      expect(second).toMatchObject({ source: 'session-cache', cached: true })
+      expect(llm.calls).toHaveLength(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not cache high-risk unknown decisions', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'high', reason: 'risky' })
     const { service, dir } = setup({ llm })
     try {
       await service.decide(shell('weird-tool --flag'))
       await service.decide(shell('weird-tool --flag'))
       expect(llm.calls).toHaveLength(2)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('GuardService: compound commands', () => {
+  it('allows a compound of static-allow subcommands without LLM', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('ls; pwd'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'static-allow' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reviews only the unmatched subcommand and reuses its cache next time', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'ok' })
+    const { service, dir } = setup({ llm })
+    try {
+      const first = await service.decide(shell('ls; weird-tool --flag'))
+      expect(first).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0].command).toBe('weird-tool --flag')
+
+      const second = await service.decide(shell('ls; weird-tool --flag'))
+      expect(second).toMatchObject({ kind: 'allow', source: 'session-cache' })
+      expect(llm.calls).toHaveLength(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('denies a compound when any subcommand is hard-deny', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('ls; rm -rf /'))
+      expect(d).toMatchObject({ kind: 'deny', source: 'hard-deny' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('routes a compound containing a directory delete into the reason flow', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('ls; rm -rf ./dist'))
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not split pipelines, so a pipeline is reviewed as one command', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'pipeline ok' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('ls | pwd'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0].command).toBe('ls | pwd')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('denies a pipeline containing a hard-deny stage', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('echo x | rm -rf /'))
+      expect(d).toMatchObject({ kind: 'deny', source: 'hard-deny' })
+      expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('routes a pipeline containing a directory delete into the reason flow', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('echo x | rm -rf ./dist'))
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

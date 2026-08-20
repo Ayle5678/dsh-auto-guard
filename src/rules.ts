@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { normalizeCommand } from './command.ts'
+import { normalizeCommand, splitShellCommand } from './command.ts'
 import type { CommandCategory, PatternRule, RulesFile } from './types.ts'
 
 export const RULES_ROOT = 'defaults'
@@ -91,13 +91,7 @@ export interface Classification {
   rule?: PatternRule
 }
 
-/**
- * Classify a normalized command.
- *
- * Order matters: hard-deny rules run before static allow so a command that is
- * both dangerous and allowlisted is still denied by the monotonic guard.
- */
-export function classifyCommand(command: string, rules: RulesFile): Classification {
+function classifySimple(command: string, rules: RulesFile): Classification {
   const normalized = normalizeCommand(command)
 
   const hardDeny = matchRule(normalized, rules.hardDeny)
@@ -119,4 +113,67 @@ export function classifyCommand(command: string, rules: RulesFile): Classificati
   if (cacheable) return { category: 'cacheable', rule: cacheable }
 
   return { category: 'unknown' }
+}
+
+/**
+ * Classify a command.
+ *
+ * For compound commands (`;`, `&&`, `||`) this returns the most restrictive
+ * category found in any subcommand, so the synchronous monotonic guard still
+ * sees a hard-deny hidden inside a compound command. The full guard pipeline
+ * performs finer per-subcommand review in GuardService.
+ *
+ * Order matters: hard-deny rules run before static allow so a command that is
+ * both dangerous and allowlisted is still denied by the monotonic guard.
+ */
+export function classifyCommand(command: string, rules: RulesFile): Classification {
+  const normalized = normalizeCommand(command)
+  const segments = splitShellCommand(normalized)
+  if (segments.length > 1) {
+    let sawCacheable = false
+    let sawUserConfirmed = false
+    let sawStaticAllow = false
+
+    for (const segment of segments) {
+      const classification = classifySimple(segment, rules)
+      if (
+        classification.category === 'hard-deny' ||
+        classification.category === 'directory-delete' ||
+        classification.category === 'always-review' ||
+        classification.category === 'unknown'
+      ) {
+        return classification
+      }
+      if (classification.category === 'cacheable') sawCacheable = true
+      if (classification.category === 'user-confirmed') sawUserConfirmed = true
+      if (classification.category === 'static-allow') sawStaticAllow = true
+    }
+
+    if (sawCacheable) return { category: 'cacheable' }
+    if (sawUserConfirmed) return { category: 'user-confirmed' }
+    if (sawStaticAllow) return { category: 'static-allow' }
+    return { category: 'unknown' }
+  }
+
+  // Pipelines are not per-subcommand approved, but dangerous stages must still
+  // be visible to the synchronous guard and special flows. Whole-pipeline rules
+  // (e.g. `curl *|*bash*`) keep working before stage-level detection.
+  const pipelineStages = splitShellCommand(normalized, true)
+  if (pipelineStages.length > 1) {
+    const whole = classifySimple(normalized, rules)
+    if (whole.category !== 'unknown') return whole
+    for (const stage of pipelineStages) {
+      const classification = classifySimple(stage, rules)
+      if (
+        classification.category === 'hard-deny' ||
+        classification.category === 'directory-delete' ||
+        classification.category === 'always-review'
+      ) {
+        return classification
+      }
+    }
+    return { category: 'unknown' }
+  }
+
+  return classifySimple(normalized, rules)
 }

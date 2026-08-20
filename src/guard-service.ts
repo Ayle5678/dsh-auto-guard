@@ -9,7 +9,7 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { buildSessionKey, buildWorkspaceKey, entryForDecision, PersistentCache, SessionLruCache, ttlForRisk, type AllowDenyDecision, type CacheEntry } from './cache.ts'
-import { expandHome, normalizeCommand } from './command.ts'
+import { expandHome, normalizeCommand, splitShellCommand } from './command.ts'
 import { FileTracker } from './file-tracker.ts'
 import type { LlmReviewer } from './llm.ts'
 import type { RiskLevel } from './types.ts'
@@ -114,6 +114,12 @@ export class GuardService {
     if (classification.category === 'directory-delete') {
       return this.decideDirectoryDelete(request, command)
     }
+
+    const segments = splitShellCommand(command)
+    if (segments.length > 1) {
+      return this.decideCompound(request, command, segments)
+    }
+
     if (this.isRemoveItem(command)) {
       const targetType = await this.removeItemTargetType(request, command)
       if (targetType === 'directory') {
@@ -130,22 +136,109 @@ export class GuardService {
       return { kind: 'allow', source: 'user-confirmed', category: 'user-confirmed', reason: classification.rule?.reason }
     }
 
-    // Cacheable commands may be served from cache; always-review and unknown never are.
-    if (classification.category === 'cacheable') {
+    // Cacheable and low/medium-risk unknown commands may be served from cache;
+    // always-review commands never are.
+    if (classification.category === 'cacheable' || classification.category === 'unknown') {
       const cached = this.cacheHit(request, command)
       if (cached) return cached
     }
 
     const decision = await this.llmDecision(request, { command }, 'llm')
 
-    if (classification.category === 'cacheable' && (decision.kind === 'allow' || decision.kind === 'deny') && decision.risk !== 'high') {
+    if ((classification.category === 'cacheable' || classification.category === 'unknown') && (decision.kind === 'allow' || decision.kind === 'deny') && decision.risk !== 'high') {
       this.writeSessionCache(request, command, { kind: decision.kind, risk: decision.risk, reason: decision.reason })
     }
-    if (classification.category === 'cacheable' && decision.kind === 'allow' && decision.risk !== 'high') {
+    if ((classification.category === 'cacheable' || classification.category === 'unknown') && decision.kind === 'allow' && decision.risk !== 'high') {
       this.writePersistentCache(request, command, { kind: 'allow', risk: decision.risk, reason: decision.reason })
     }
 
     return decision
+  }
+
+  /**
+   * Compound command (`;`, `&&`, `||`) decision: each subcommand is checked
+   * independently against rules/cache, and only unmatched subcommands are sent
+   * to the LLM. Pipelines are never split here (see splitShellCommand).
+   */
+  private async decideCompound(request: GuardRequest, command: string, segments: string[]): Promise<Decision> {
+    // First pass: absolute blacklist and directory-delete flows must win before
+    // any per-subcommand LLM review happens.
+    for (const segment of segments) {
+      const classification = classifyCommand(segment, this.rules)
+      if (classification.category === 'hard-deny') {
+        return { kind: 'deny', source: 'hard-deny', category: 'hard-deny', reason: classification.rule?.reason ?? 'Blocked by absolute blacklist' }
+      }
+      if (classification.category === 'directory-delete') {
+        return this.decideDirectoryDelete(request, command)
+      }
+      if (this.isRemoveItem(segment)) {
+        const targetType = await this.removeItemTargetType(request, segment)
+        if (targetType === 'directory') {
+          return this.decideDirectoryDelete(request, command)
+        }
+      }
+    }
+
+    let sawLlm = false
+    let sawSessionCache = false
+    let sawPersistentCache = false
+    let sawUserConfirmed = false
+    const reasons: string[] = []
+
+    for (const segment of segments) {
+      const classification = classifyCommand(segment, this.rules)
+
+      if (classification.category === 'static-allow') {
+        reasons.push(classification.rule?.reason ?? segment)
+        continue
+      }
+      if (classification.category === 'user-confirmed') {
+        sawUserConfirmed = true
+        reasons.push(classification.rule?.reason ?? segment)
+        continue
+      }
+
+      // cacheable and unknown subcommands may use the dynamic cache.
+      const cacheableSegment = classification.category === 'cacheable' || classification.category === 'unknown'
+      if (cacheableSegment) {
+        const cached = this.cacheHit(request, segment)
+        if (cached) {
+          if (cached.kind !== 'allow') return cached
+          if (cached.source === 'session-cache') sawSessionCache = true
+          if (cached.source === 'persistent-cache') sawPersistentCache = true
+          reasons.push(cached.reason ?? segment)
+          continue
+        }
+      }
+
+      const decision = await this.llmDecision(request, { command: segment }, 'llm')
+
+      if (cacheableSegment && (decision.kind === 'allow' || decision.kind === 'deny') && decision.risk !== 'high') {
+        this.writeSessionCache(request, segment, { kind: decision.kind, risk: decision.risk, reason: decision.reason })
+      }
+      if (cacheableSegment && decision.kind === 'allow' && decision.risk !== 'high') {
+        this.writePersistentCache(request, segment, { kind: 'allow', risk: decision.risk, reason: decision.reason })
+      }
+
+      if (decision.kind !== 'allow') return decision
+      sawLlm = true
+      reasons.push(decision.reason ?? segment)
+    }
+
+    const source = sawLlm
+      ? 'llm'
+      : sawSessionCache || sawPersistentCache
+        ? sawSessionCache ? 'session-cache' : 'persistent-cache'
+        : sawUserConfirmed
+          ? 'user-confirmed'
+          : 'static-allow'
+
+    return {
+      kind: 'allow',
+      source,
+      category: source === 'static-allow' ? 'static-allow' : source === 'user-confirmed' ? 'user-confirmed' : 'cacheable',
+      reason: `All subcommands approved: ${reasons.join('; ')}`,
+    }
   }
 
   private async decideDirectoryDelete(request: GuardRequest, command: string): Promise<Decision> {
