@@ -24,6 +24,22 @@
     {
       "pattern": "git commit",
       "reason": "Creating a local commit"
+    },
+    {
+      "pattern": "git status *",
+      "reason": "Read-only git status with arguments"
+    },
+    {
+      "pattern": "git diff *",
+      "reason": "Read-only git diff with arguments"
+    },
+    {
+      "pattern": "git -C * status *",
+      "reason": "Read-only git status in a specific directory"
+    },
+    {
+      "pattern": "git -C * log *",
+      "reason": "Read-only git log in a specific directory"
     }
   ],
   "hardDeny": [
