@@ -67,8 +67,8 @@ Pick any one of the three options (`dsh plugin` forwards its arguments to pnpm a
 | Option | Command | Notes |
 |---|---|---|
 | Local path | `dsh plugin --profile web add .` | Run inside the repo; symlinks to the repo, changes take effect immediately — great for development |
-| GitHub | `dsh plugin --profile web add github:<your-github-username>/dsh-auto-guard` | Install straight from GitHub, no npm publish needed; requires the repo to be pushed to GitHub first |
-| npm | `dsh plugin --profile web add dsh-auto-guard` | Install the npm-published package — most concise |
+| GitHub | `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard` | Install straight from GitHub, no npm publish needed; requires the repo to be pushed to GitHub first |
+| npm | `dsh plugin --profile web add dsh-auto-guard` | Requires publishing to npm first (see below); not published yet, so currently unavailable |
 
 After install, `cordis.patch.yml` registers:
 
@@ -96,18 +96,18 @@ npm login
 npm publish
 ```
 
-Install: `dsh plugin --profile web add dsh-auto-guard`
+Install: `dsh plugin --profile web add dsh-auto-guard` (**currently not published to npm — this command is unavailable**)
 
 #### Install from GitHub
 
 If the repo has no remote yet, push it first:
 
 ```bash
-git remote add origin git@github.com:<your-github-username>/dsh-auto-guard.git
+git remote add origin git@github.com:Ayle5678/dsh-auto-guard.git
 git push -u origin main
 ```
 
-Install: `dsh plugin --profile web add github:<your-github-username>/dsh-auto-guard`
+Install: `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard`
 
 #### Updating
 
@@ -115,7 +115,7 @@ Install: `dsh plugin --profile web add github:<your-github-username>/dsh-auto-gu
 # npm option
 dsh plugin --profile web update dsh-auto-guard
 # GitHub option (a tag may be pinned, e.g. #v0.1.0)
-dsh plugin --profile web add github:<your-github-username>/dsh-auto-guard#<tag>
+dsh plugin --profile web add github:Ayle5678/dsh-auto-guard#<tag>
 ```
 
 > Note: this plugin has no `prepare` script, so GitHub / git installs do not trigger pnpm's build-script blocking (`allowBuilds`).

@@ -67,8 +67,8 @@
 | 方式 | 命令 | 说明 |
 |---|---|---|
 | 本地路径 | `dsh plugin --profile web add .` | 在仓库目录执行，软链接到仓库，改代码即生效，适合开发调试 |
-| GitHub | `dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard` | 从 GitHub 直接安装，无需发布 npm；需先把仓库推到 GitHub |
-| npm | `dsh plugin --profile web add dsh-auto-guard` | 安装已发布到 npm 的包，最简洁 |
+| GitHub | `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard` | 从 GitHub 直接安装，无需发布 npm；需先把仓库推到 GitHub |
+| npm | `dsh plugin --profile web add dsh-auto-guard` | 需先发布到 npm（见下），当前未发布暂不可用 |
 
 安装后 `cordis.patch.yml` 会注册：
 
@@ -96,18 +96,18 @@ npm login
 npm publish
 ```
 
-安装：`dsh plugin --profile web add dsh-auto-guard`
+安装：`dsh plugin --profile web add dsh-auto-guard`（**目前未发布到 npm，此命令暂不可用**）
 
 #### 从 GitHub 安装
 
 仓库还没有远端时，先推送：
 
 ```bash
-git remote add origin git@github.com:<你的GitHub用户名>/dsh-auto-guard.git
+git remote add origin git@github.com:Ayle5678/dsh-auto-guard.git
 git push -u origin main
 ```
 
-安装：`dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard`
+安装：`dsh plugin --profile web add github:Ayle5678/dsh-auto-guard`
 
 #### 更新
 
@@ -115,7 +115,7 @@ git push -u origin main
 # npm 方式
 dsh plugin --profile web update dsh-auto-guard
 # GitHub 方式（可指定 tag，如 #v0.1.0）
-dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard#<tag>
+dsh plugin --profile web add github:Ayle5678/dsh-auto-guard#<tag>
 ```
 
 > 提示：本插件没有 `prepare` 脚本，GitHub / git 方式安装不会触发 pnpm 的构建脚本拦截（`allowBuilds`）。
