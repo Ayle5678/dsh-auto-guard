@@ -1,5 +1,7 @@
 # dsh-auto-guard
 
+> **English**: [README.en.md](README.en.md)
+
 > DSH 插件：类似 Claude Code 中 Auto Mode 的一种命令通过机制，给 full access 加一层 LLM 安全网的自动审批 / 命令守卫。目的：1. 降低full-access模式的风险。2. 降低full-access模式使用者的焦虑感。
 
 `Auto Guard` 权限预设 = `danger-full-access` + `rules` + `LLM` + `ask`，由规则、缓存与一次性 LLM 裁决器代替人工完成大多数审批。
@@ -25,7 +27,7 @@
 - **目录删除复核流程**：要求 agent 提供 `[删除理由]`，再由高思考 LLM 复核；只有 `allow` 才放行，其余结果转人工确认。
 - **敏感路径门禁**：`write` / `edit` 命中 `.env`、`.ssh`、`/etc/` 等名单时直接 ask，不审查文件内容。
 - **规则可维护**：默认规则存放在用户 `.dsh` 目录，用户可直接修改；用户覆盖规则与默认规则分层合并。
-- **裁决可见性**：缓存命中 / LLM 自动决定时追加用户可见消息（可配置关闭）。
+- **裁决可见性**：allow 通知只显示在页面、不进入上下文；deny / ask 保留注入上下文；均可配置。
 
 ## 工作原理
 
@@ -58,19 +60,55 @@
 
 ## 安装
 
-前置要求：DSH 环境、Node.js、pnpm。
+前置要求：DSH 环境、Node.js（≥ 22.6，推荐 24，已默认启用 TS 类型剥离）、pnpm。
 
-```bash
-# 在本项目目录执行，安装为本地 bundle（自动应用 cordis.patch.yml）
-dsh plugin --profile web add .
-```
+三种方式任选其一（`dsh plugin` 会把参数透传给 pnpm，自动应用 `cordis.patch.yml`）：
 
-`cordis.patch.yml` 注册：
+| 方式 | 命令 | 说明 |
+|---|---|---|
+| 本地路径 | `dsh plugin --profile web add .` | 在仓库目录执行，软链接到仓库，改代码即生效，适合开发调试 |
+| GitHub | `dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard` | 从 GitHub 直接安装，无需发布 npm；需先把仓库推到 GitHub |
+| npm | `dsh plugin --profile web add dsh-auto-guard` | 安装已发布到 npm 的包，最简洁 |
+
+安装后 `cordis.patch.yml` 会注册：
 
 - `dsh-auto-guard` 插件行；
 - 覆盖 `permission` 行，保留 `read-only` / `workspace-write` / `danger-full-access`，新增 `auto-guard` 预设。
 
-安装后在 Web 权限选择器中选择 `Auto Guard` 即可启用。
+然后在 Web 权限选择器中选择 `Auto Guard` 即可启用。
+
+### 发布（可选，仅维护者需要）
+
+#### 发布到 npm
+
+```bash
+npm login
+npm publish
+```
+
+安装：`dsh plugin --profile web add dsh-auto-guard`
+
+#### 从 GitHub 安装
+
+仓库还没有远端时，先推送：
+
+```bash
+git remote add origin git@github.com:<你的GitHub用户名>/dsh-auto-guard.git
+git push -u origin main
+```
+
+安装：`dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard`
+
+#### 更新
+
+```bash
+# npm 方式
+dsh plugin --profile web update dsh-auto-guard
+# GitHub 方式（可指定 tag，如 #v0.1.0）
+dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard#<tag>
+```
+
+> 提示：本插件没有 `prepare` 脚本，GitHub / git 方式安装不会触发 pnpm 的构建脚本拦截（`allowBuilds`）。
 
 ## 配置
 
@@ -92,6 +130,9 @@ dsh plugin --profile web add .
     onTimeout: 'deny'          # deny | ask
     notifyCacheHit: true
     notifyLlmDecision: true
+    notifyAllow: 'page'        # page | context | off
+    notifyDeny: 'context'      # page | context | off
+    notifyAsk: 'context'       # page | context | off
     fileTrackerDefault: 'ask'  # ask | deny
 ```
 

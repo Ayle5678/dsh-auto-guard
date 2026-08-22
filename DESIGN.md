@@ -148,7 +148,13 @@ credentials.json
     mediumRiskTtlDays: 7
     onTimeout: 'deny'        # deny | ask
     notifyCacheHit: true
+    notifyLlmDecision: true
+    notifyAllow: 'page'      # page | context | off
+    notifyDeny: 'context'    # page | context | off
+    notifyAsk: 'context'     # page | context | off
 ```
+
+- 通知路由：`allow` 默认只显示在 Web 页面（log-only，不进上下文）；`deny` / `ask` 默认仍注入上下文并同时显示在页面；非 Web 环境 allow 只写日志，deny / ask 仍注入上下文。
 
 ## 12. 安全边界
 

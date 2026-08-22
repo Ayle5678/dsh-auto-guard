@@ -28,9 +28,14 @@ describe('adapter: toGuardRequest', () => {
     expect(req).toMatchObject({ tool: 'write', filePath: '/w/src/a.ts', content: 'x' })
   })
 
+  it('maps read path to a file guard request', () => {
+    const req = toGuardRequest(exec('read', { path: '/w/.env' }))
+    expect(req).toMatchObject({ tool: 'read', filePath: '/w/.env' })
+  })
+
   it('returns undefined for out-of-scope tools and missing args', () => {
-    expect(toGuardRequest(exec('read', { path: '/x' }))).toBeUndefined()
     expect(toGuardRequest(exec('bash', {}))).toBeUndefined()
+    expect(toGuardRequest(exec('read', {}))).toBeUndefined()
   })
 
   it('passes session events through for reason extraction', () => {

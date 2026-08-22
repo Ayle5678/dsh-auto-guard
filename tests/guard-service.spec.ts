@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersistentCache, SessionLruCache } from '../src/cache.ts'
 import { FileTracker } from '../src/file-tracker.ts'
-import { GuardService } from '../src/guard-service.ts'
+import { GuardService, prepareDeletionMarker } from '../src/guard-service.ts'
 import { readDefaults } from '../src/rules.ts'
 import type { LlmReviewer, LlmReviewRequest } from '../src/llm.ts'
 import type { GuardConfig, GuardRequest, LlmReviewResult } from '../src/types.ts'
@@ -39,6 +39,9 @@ function makeConfig(overrides: Partial<GuardConfig> = {}): GuardConfig {
     onTimeout: 'deny',
     notifyCacheHit: true,
     notifyLlmDecision: true,
+    notifyAllow: 'page',
+    notifyDeny: 'context',
+    notifyAsk: 'context',
     fileTrackerDefault: 'ask',
     fileTrackerWindowSec: 5,
     sessionCacheSize: 16,
@@ -69,6 +72,34 @@ describe('GuardService: rules layer', () => {
       const d = await service.decide(shell('ls'))
       expect(d).toMatchObject({ kind: 'allow', source: 'static-allow' })
       expect(llm.calls).toHaveLength(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not static-allow commands with shell operators or substitution', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'reviewed' })
+    const { service, dir } = setup({ llm })
+    try {
+      const redirect = await service.decide(shell('echo hi > /tmp/out'))
+      const pipe = await service.decide(shell('echo hi | cat'))
+      const substitution = await service.decide(shell('ls $(pwd)'))
+      expect(redirect).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(pipe).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(substitution).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(3)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not static-allow a compound segment with shell operators', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'reviewed' })
+    const { service, dir } = setup({ llm })
+    try {
+      const d = await service.decide(shell('echo hi > /tmp/out; ls'))
+      expect(d).toMatchObject({ kind: 'allow', source: 'llm' })
+      expect(llm.calls).toHaveLength(1)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -393,7 +424,7 @@ describe('GuardService: directory delete review flow', () => {
     }
   })
 
-  it('turns a high-review deny into a human ask', async () => {
+  it('keeps a high-review deny as deny for the adapter to veto-override', async () => {
     const llm = new StubReviewer({ decision: 'deny', risk: 'high', reason: 'not safe' })
     const { service, dir } = setup({ llm })
     try {
@@ -401,13 +432,13 @@ describe('GuardService: directory delete review flow', () => {
       const d = await service.decide(shell('rm -rf ./dist', {
         events: [assistantEvent(Date.now() + 1000, '[删除理由] 清理构建产物')],
       }))
-      expect(d).toMatchObject({ kind: 'ask', source: 'directory-delete' })
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete', risk: 'high' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('turns a high-review failure into a human ask even when onTimeout is deny', async () => {
+  it('marks a high-review failure as reviewerFailed deny even when onTimeout is deny', async () => {
     const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'x' }, new Error('boom'))
     const { service, dir } = setup({ llm })
     try {
@@ -415,7 +446,49 @@ describe('GuardService: directory delete review flow', () => {
       const d = await service.decide(shell('cmd /c rmdir /s /q .\\dir', {
         events: [assistantEvent(Date.now() + 1000, '[删除理由] 清理目录')],
       }))
-      expect(d).toMatchObject({ kind: 'ask', source: 'directory-delete' })
+      expect(d).toMatchObject({ kind: 'deny', source: 'directory-delete', reviewerFailed: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('strips a command-line [删除理由] marker and passes it as deletionReason', async () => {
+    const llm = new StubReviewer({ decision: 'allow', risk: 'low', reason: 'safe to delete' })
+    const { service, dir } = setup({ llm })
+    try {
+      const prepared = prepareDeletionMarker(shell('rm -rf ./dist [删除理由] 清理构建产物'))
+      expect(prepared.cleanedCommand).toBe('rm -rf ./dist')
+      await service.decide(shell('rm -rf ./dist'))
+      const d = await service.decide(prepared.request)
+      expect(d).toMatchObject({ kind: 'allow', source: 'directory-delete' })
+      expect(llm.calls).toHaveLength(1)
+      expect(llm.calls[0]).toMatchObject({
+        command: 'rm -rf ./dist',
+        deletionReason: '清理构建产物',
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('escalates to human after two failed high-reasoning reviews', async () => {
+    const llm = new StubReviewer({ decision: 'deny', risk: 'high', reason: 'not safe' })
+    const { service, dir } = setup({ llm })
+    try {
+      await service.decide(shell('rm -rf ./dist'))
+      const first = await service.decide(shell('rm -rf ./dist', {
+        events: [assistantEvent(Date.now() + 1000, '[删除理由] 第一次')],
+      }))
+      const second = await service.decide(shell('rm -rf ./dist', {
+        events: [assistantEvent(Date.now() + 2000, '[删除理由] 第二次')],
+      }))
+      const third = await service.decide(shell('rm -rf ./dist', {
+        events: [assistantEvent(Date.now() + 3000, '[删除理由] 第三次')],
+      }))
+      expect(first).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(second).toMatchObject({ kind: 'deny', source: 'directory-delete' })
+      expect(third).toMatchObject({ kind: 'ask', source: 'directory-delete', risk: 'high' })
+      expect(llm.calls).toHaveLength(2)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -513,7 +586,7 @@ describe('GuardService: LLM failure', () => {
     const { service, dir } = setup({ llm })
     try {
       const d = await service.decide(shell('weird-tool'))
-      expect(d).toMatchObject({ kind: 'deny', source: 'llm', reason: 'Reviewer failed; denied by fail-closed policy' })
+      expect(d).toMatchObject({ kind: 'deny', source: 'llm', reviewerFailed: true, reason: 'Reviewer failed (boom); denied by fail-closed policy' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -536,6 +609,16 @@ describe('GuardService: sensitive path gate', () => {
     const { service, dir } = setup()
     try {
       const d = await service.decide({ tool: 'write', filePath: '/workspace/.env', content: 'SECRET=1' })
+      expect(d).toMatchObject({ kind: 'ask', source: 'sensitive-path' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('asks for sensitive read paths too', async () => {
+    const { service, dir } = setup()
+    try {
+      const d = await service.decide({ tool: 'read', filePath: '/workspace/.env' })
       expect(d).toMatchObject({ kind: 'ask', source: 'sensitive-path' })
     } finally {
       rmSync(dir, { recursive: true, force: true })

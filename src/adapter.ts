@@ -38,8 +38,8 @@ export function toGuardRequest(exec: ExecutionLike): GuardRequest | undefined {
     return { tool: exec.name, command, session, workspace, signal: exec.signal, events: exec.agent?.session.events }
   }
 
-  if (exec.name === 'write' || exec.name === 'edit') {
-    const filePath = readArg(exec.arguments, 'file_path')
+  if (exec.name === 'write' || exec.name === 'edit' || exec.name === 'read') {
+    const filePath = readArg(exec.arguments, 'file_path') ?? readArg(exec.arguments, 'path')
     if (filePath === undefined) return undefined
     const content = readArg(exec.arguments, 'content')
     return content === undefined

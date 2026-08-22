@@ -38,6 +38,15 @@ interface LlmStream {
   stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 
+/**
+ * Timeout budget for one review call. High-reasoning reviews (directory-delete
+ * flow) legitimately take longer than the default budget, so they get at least
+ * 30s; ordinary reviews keep the configured fast-fail budget.
+ */
+export function reviewTimeoutBudget(timeoutMs: number, reasoningEffort?: string): number {
+  return reasoningEffort ? Math.max(timeoutMs, 30_000) : timeoutMs
+}
+
 /** Provider route description for diagnostics. */
 interface Route {
   tag: string
@@ -103,7 +112,7 @@ export class DshLlmReviewer implements LlmReviewer {
     request: LlmReviewRequest,
   ): Promise<LlmReviewResult> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs)
+    const timer = setTimeout(() => controller.abort(), reviewTimeoutBudget(this.config.timeoutMs, route.reasoningEffort))
 
     const options: GenerateOptions = {
       provider: route.provider,

@@ -44,7 +44,9 @@ describe('rules: classification', () => {
     expect(classifyCommand('git status --short', rules).category).toBe('static-allow')
     expect(classifyCommand('git diff --stat', rules).category).toBe('static-allow')
     expect(classifyCommand('git -C . status --short', rules).category).toBe('static-allow')
-    expect(classifyCommand('git -C . log --oneline -5', rules).category).toBe('static-allow')
+    expect(classifyCommand('git log --oneline -5', rules).category).toBe('static-allow')
+    expect(classifyCommand('git show HEAD', rules).category).toBe('static-allow')
+    expect(classifyCommand('node --version', rules).category).toBe('static-allow')
   })
 
   it('classifies absolute blacklist commands as hard-deny', () => {
@@ -92,9 +94,6 @@ describe('rules: classification', () => {
 
   it('classifies unknown commands', () => {
     expect(classifyCommand('some-unknown-tool --flag', rules).category).toBe('unknown')
-    // Intentionally left out of the static allowlist so users can see the
-    // LLM + cache mechanism in action.
-    expect(classifyCommand('git log --oneline -5', rules).category).toBe('unknown')
     expect(classifyCommand('git branch --show-current', rules).category).toBe('unknown')
   })
 })
@@ -128,6 +127,8 @@ describe('rules: compound matching', () => {
 
   it('does not split pipelines for compound classification', () => {
     expect(classifyCommand('ls | pwd', rules).category).toBe('unknown')
+    // A permissive whole-pipeline match (echo *) must not approve a pipeline.
+    expect(classifyCommand('echo x | pwd', rules).category).toBe('unknown')
   })
 
   it('still detects dangerous stages inside pipelines', () => {

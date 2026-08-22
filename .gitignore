@@ -6,3 +6,8 @@ lib/
 .idea/
 .vscode/
 .dsh/
+*.txt.pub
+*.key
+id_ed25519*
+id_rsa*
+

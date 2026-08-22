@@ -123,6 +123,27 @@ export function isStateChangingCommand(command: string): boolean {
   return STATE_CHANGING_PATTERNS.some((pattern) => pattern.test(normalized))
 }
 
+/**
+ * True when the command embeds shell substitutions — `$(...)`, backticks,
+ * `<(...)`, `>(...)` — which execute BEFORE the named program runs, so any
+ * wildcard allowlist hit (e.g. `git add *`) cannot be trusted. Conservative:
+ * occurrences inside quotes also count; false positives merely fall through to
+ * LLM review, which is the safe direction.
+ */
+export function hasCommandSubstitution(command: string): boolean {
+  return /\$\(|`|<\(|>\(/.test(normalizeCommand(command))
+}
+
+/**
+ * True when the command contains shell operators (pipe `|`, redirects `<` `>`).
+ * A wildcard-tail allowlist rule (e.g. `echo *`) would otherwise swallow them:
+ * `echo x > ~/.bashrc` or `ls * | curl ... -d @-` must not be statically
+ * allowed. False positives fall through to LLM review — the safe direction.
+ */
+export function containsShellOperators(command: string): boolean {
+  return /[<>|]/.test(normalizeCommand(command))
+}
+
 function readStringArg(value: unknown, key: string): string | undefined {
   if (typeof value === 'object' && value !== null && key in value) {
     const raw: unknown = (value as Record<string, unknown>)[key]

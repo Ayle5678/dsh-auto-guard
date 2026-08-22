@@ -40,6 +40,78 @@
     {
       "pattern": "git -C * log *",
       "reason": "Read-only git log in a specific directory"
+    },
+    {
+      "pattern": "ls *",
+      "reason": "Read-only directory listing with arguments"
+    },
+    {
+      "pattern": "echo *",
+      "reason": "Prints text only"
+    },
+    {
+      "pattern": "which *",
+      "reason": "Locates a binary"
+    },
+    {
+      "pattern": "date",
+      "reason": "Prints current time"
+    },
+    {
+      "pattern": "date *",
+      "reason": "Prints/formats current time"
+    },
+    {
+      "pattern": "whoami",
+      "reason": "Prints current user"
+    },
+    {
+      "pattern": "hostname",
+      "reason": "Prints machine name"
+    },
+    {
+      "pattern": "uname *",
+      "reason": "Prints system info"
+    },
+    {
+      "pattern": "git log",
+      "reason": "Read-only git log"
+    },
+    {
+      "pattern": "git log *",
+      "reason": "Read-only git log with arguments"
+    },
+    {
+      "pattern": "git show *",
+      "reason": "Read-only git object viewer"
+    },
+    {
+      "pattern": "git branch",
+      "reason": "Lists branches (bare form only; -D etc. not covered)"
+    },
+    {
+      "pattern": "git remote -v",
+      "reason": "Read-only remote listing"
+    },
+    {
+      "pattern": "node --version",
+      "reason": "Version query"
+    },
+    {
+      "pattern": "node -v",
+      "reason": "Version query"
+    },
+    {
+      "pattern": "npm --version",
+      "reason": "Version query"
+    },
+    {
+      "pattern": "pnpm --version",
+      "reason": "Version query"
+    },
+    {
+      "pattern": "git --version",
+      "reason": "Version query"
     }
   ],
   "hardDeny": [
@@ -266,6 +338,7 @@
     ".ssh/",
     ".gpg/",
     "/etc/",
-    "/var/lib/private/"
+    "/var/lib/private/",
+    "*/auto-guard/config.json"
   ]
 }

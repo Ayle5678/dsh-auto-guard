@@ -42,6 +42,10 @@ export interface Decision {
   cached?: boolean
   /** The command category responsible for the decision when relevant. */
   category?: CommandCategory
+  /** True on the first directory-delete denial, when the agent must supply a `[删除理由]` and retry. */
+  needsReason?: boolean
+  /** True when the LLM reviewer itself failed (timeout/error) and fail-closed policy produced this decision. */
+  reviewerFailed?: boolean
 }
 
 export interface PatternRule {
@@ -67,11 +71,11 @@ export interface RulesFile {
  * The plugin adapts {@link ToolExecution} into this shape before deciding.
  */
 export interface GuardRequest {
-  /** Tool name: `bash`, `pwsh`, `write`, or `edit`. */
+  /** Tool name: `bash`, `pwsh`, `write`, `edit`, or `read`. */
   tool: string
   /** For bash/pwsh, the full command line. */
   command?: string
-  /** For write/edit, the target path. */
+  /** For write/edit/read, the target path. */
   filePath?: string
   /** Session identity for session-scoped cache keys. */
   session?: string
@@ -83,6 +87,8 @@ export interface GuardRequest {
   signal?: AbortSignal
   /** Session event log, used only to extract the agent-authored deletion reason. */
   events?: readonly unknown[]
+  /** Deletion reason supplied by the interactive UI (or headless marker). */
+  deletionReason?: string
 }
 
 export interface LlmReviewResult {
@@ -118,6 +124,12 @@ export interface GuardConfig {
   onTimeout: 'deny' | 'ask'
   notifyCacheHit: boolean
   notifyLlmDecision: boolean
+  /** Where allow notifications go: page-only, context, or off. */
+  notifyAllow: 'page' | 'context' | 'off'
+  /** Where deny notifications go: page-only, context, or off. */
+  notifyDeny: 'page' | 'context' | 'off'
+  /** Where ask notifications go: page-only, context, or off. */
+  notifyAsk: 'page' | 'context' | 'off'
   /** Default decision when the file tracker fires and can't review safely. */
   fileTrackerDefault: 'ask' | 'deny'
   /** Seconds after which a tracked write is considered stale. */

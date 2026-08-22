@@ -180,12 +180,21 @@ export function classifyCommand(command: string, rules: RulesFile): Classificati
   }
 
   // Pipelines are not per-subcommand approved, but dangerous stages must still
-  // be visible to the synchronous guard and special flows. Whole-pipeline rules
-  // (e.g. `curl *|*bash*`) keep working before stage-level detection.
+  // be visible to the synchronous guard and special flows. Only RESTRICTIVE
+  // whole-pipeline rules (e.g. `curl *|*bash*`) may short-circuit here; a
+  // permissive whole-pipeline match (e.g. `echo *` swallowing `x | rm -rf /`)
+  // must NOT approve a pipeline, so fall through to the stage scan which only
+  // ever returns restrictive categories or unknown (→ LLM review).
   const pipelineStages = splitShellCommand(normalized, true)
   if (pipelineStages.length > 1) {
     const whole = classifySimple(normalized, rules)
-    if (whole.category !== 'unknown') return whole
+    if (
+      whole.category === 'hard-deny' ||
+      whole.category === 'directory-delete' ||
+      whole.category === 'always-review'
+    ) {
+      return whole
+    }
     for (const stage of pipelineStages) {
       const classification = classifySimple(stage, rules)
       if (

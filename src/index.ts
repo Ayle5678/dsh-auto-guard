@@ -3,18 +3,19 @@
  *
  * Mounts:
  *  - a `tools/pre-execute` listener that routes bash/pwsh through the guard
- *    service and write/edit through the sensitive-path gate;
+ *    service and write/edit/read through the sensitive-path gate;
  *  - a monotonic `ctx.tools.guard()` for the absolute blacklist (final deny);
  *  - optional user-visible decision notifications.
  */
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools'
 import { toGuardRequest, type ExecutionLike } from './adapter.ts'
-import { createNoticeMessage } from './notice-message.ts'
+import { createContextNotice, createPageNoticeEvents, notifyRoute } from './notify-policy.ts'
 import { PersistentCache, SessionLruCache } from './cache.ts'
 import { DshLlmReviewer } from './llm.ts'
 import { FileTracker } from './file-tracker.ts'
-import { GuardService } from './guard-service.ts'
+import { GuardService, prepareDeletionMarker } from './guard-service.ts'
 import { loadRules } from './rules.ts'
 import { expandHome } from './command.ts'
 import type { Decision, GuardConfig, GuardRequest } from './types.ts'
@@ -37,6 +38,9 @@ const DEFAULT_CONFIG: GuardConfig = {
   onTimeout: 'deny',
   notifyCacheHit: true,
   notifyLlmDecision: true,
+  notifyAllow: 'page',
+  notifyDeny: 'context',
+  notifyAsk: 'context',
   fileTrackerDefault: 'ask',
   fileTrackerWindowSec: 5,
   sessionCacheSize: 256,
@@ -78,29 +82,67 @@ export function apply(ctx: Context, patchConfig: Partial<GuardConfig> = {}): voi
     } else {
       return
     }
-    const text = `${decision.kind === 'allow' ? '✅ 放行' : decision.kind === 'deny' ? '⛔ 拦截' : '❓ 询问'}${
-      decision.risk ? ` (risk: ${decision.risk})` : ''
-    }: ${decision.reason ?? '由 DSH Auto Guard 决定'}`
-    const message = createNoticeMessage(text, `DSH Auto Guard: ${decision.kind} (${decision.source})`) as unknown as Parameters<typeof exec.agent.inject>[0]
+    const route = notifyRoute(decision, config)
+    if (route === 'off') return
+
+    if (route === 'context') {
+      const message = createContextNotice(decision) as unknown as Parameters<typeof exec.agent.inject>[0]
+      try {
+        exec.agent.inject?.(message)
+      } catch {
+        // Notification is best-effort; never fail the tool call because of it.
+      }
+      return
+    }
+
+    const commandId = `auto-guard-${randomUUID()}`
+    const events = createPageNoticeEvents(decision, commandId)
+    const session = exec.agent.session as unknown as { append(type: string, data: unknown): unknown } | undefined
     try {
-      exec.agent.inject?.(message)
+      session?.append('command/run', events.run)
+      session?.append('command/done', events.done)
     } catch {
       // Notification is best-effort; never fail the tool call because of it.
     }
+    console.log(events.done.text)
   }
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     if (!activeFor(exec)) return next()
     const request = toGuardRequest(exec as ExecutionLike)
     if (!request) return next()
-    const decision = await service.decide(request)
+
+    // Headless directory-delete retries carry `[删除理由] <reason>` in the
+    // command; strip it before deciding so the marker never executes.
+    const prepared = prepareDeletionMarker(request)
+    const decision = await service.decide(prepared.request)
     notify(exec, decision)
 
+    // Directory delete, first hit: block once so the AGENT supplies a
+    // `[删除理由] <reason>` marker on retry. The agent authors the reason;
+    // the LLM reviews it; the human only appears for ask/deny outcomes.
+    if (decision.source === 'directory-delete' && decision.needsReason) {
+      return { kind: 'deny', reason: decision.reason ?? 'Directory deletion requires a reason' }
+    }
+
+    if (decision.kind === 'deny' && decision.source === 'directory-delete') {
+      // DSH has no plugin-owned confirm dialog; route this through `ask` so
+      // the human can still veto-override after an LLM deny/reviewer failure.
+      const title = decision.reviewerFailed ? '审查器故障，这次删除未过审' : 'LLM 否决了这次删除'
+      return { kind: 'ask', reason: `${title}；${decision.reason ?? '审查未通过'}\n仍要执行吗？` }
+    }
     if (decision.kind === 'deny') {
       return { kind: 'deny', reason: decision.reason ?? 'Denied by DSH Auto Guard' }
     }
     if (decision.kind === 'ask') {
       return { kind: 'ask', reason: decision.reason }
+    }
+
+    if (prepared.cleanedCommand !== undefined && (exec.name === 'bash' || exec.name === 'pwsh')) {
+      const args = exec.arguments as Record<string, unknown> | null | undefined
+      if (args && typeof args === 'object') {
+        args.command = prepared.cleanedCommand
+      }
     }
     return next()
   })

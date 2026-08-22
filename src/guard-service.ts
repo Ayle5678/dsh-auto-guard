@@ -9,7 +9,7 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { buildSessionKey, buildWorkspaceKey, entryForDecision, PersistentCache, SessionLruCache, ttlForRisk, type AllowDenyDecision, type CacheEntry } from './cache.ts'
-import { expandHome, isStateChangingCommand, normalizeCommand, splitShellCommand } from './command.ts'
+import { containsShellOperators, expandHome, hasCommandSubstitution, isStateChangingCommand, normalizeCommand, splitShellCommand } from './command.ts'
 import { FileTracker } from './file-tracker.ts'
 import type { LlmReviewer } from './llm.ts'
 import type { RiskLevel } from './types.ts'
@@ -34,7 +34,7 @@ export class GuardService {
   private readonly persistentCache: PersistentCache
   private readonly llmReviewer: LlmReviewer
   private readonly fileTracker: FileTracker
-  private readonly pendingDirectoryDeletes = new Map<string, { deniedAt: number }>()
+  private readonly pendingDirectoryDeletes = new Map<string, { deniedAt: number; reviews?: number }>()
 
   constructor(deps: GuardDeps) {
     this.config = deps.config
@@ -68,7 +68,7 @@ export class GuardService {
    * Full decision pipeline. See the class doc for ordering.
    */
   async decide(request: GuardRequest): Promise<Decision> {
-    if (request.tool === 'write' || request.tool === 'edit') {
+    if (request.tool === 'write' || request.tool === 'edit' || request.tool === 'read') {
       return this.decideFile(request)
     }
     if (request.tool === 'bash' || request.tool === 'pwsh') {
@@ -129,10 +129,15 @@ export class GuardService {
         return this.llmDecision(request, { command }, 'llm')
       }
     }
-    if (classification.category === 'static-allow') {
+    // Shell substitution ($(), backticks, <(), >()) executes before the named
+    // program runs; pipes/redirects carry side effects a wildcard tail would
+    // swallow. Either way wildcard allowlist hits are not trustworthy — send
+    // these to the LLM instead.
+    const bypassesStatic = hasCommandSubstitution(command) || containsShellOperators(command)
+    if (!bypassesStatic && classification.category === 'static-allow') {
       return { kind: 'allow', source: 'static-allow', category: 'static-allow', reason: classification.rule?.reason }
     }
-    if (classification.category === 'user-confirmed') {
+    if (!bypassesStatic && classification.category === 'user-confirmed') {
       return { kind: 'allow', source: 'user-confirmed', category: 'user-confirmed', reason: classification.rule?.reason }
     }
 
@@ -195,11 +200,12 @@ export class GuardService {
     for (const segment of segments) {
       const classification = classifyCommand(segment, this.rules)
 
-      if (classification.category === 'static-allow') {
+      const segmentBypassesStatic = hasCommandSubstitution(segment) || containsShellOperators(segment)
+      if (classification.category === 'static-allow' && !segmentBypassesStatic) {
         reasons.push(classification.rule?.reason ?? segment)
         continue
       }
-      if (classification.category === 'user-confirmed') {
+      if (classification.category === 'user-confirmed' && !segmentBypassesStatic) {
         sawUserConfirmed = true
         reasons.push(classification.rule?.reason ?? segment)
         continue
@@ -257,17 +263,33 @@ export class GuardService {
         kind: 'deny',
         source: 'directory-delete',
         category: 'directory-delete',
-        reason: 'Directory deletion requires a reason. Reply with [删除理由] <reason>, then retry the same command.',
+        needsReason: true,
+        reason: 'Directory deletion requires a reason. Retry the same command with a `[删除理由] <reason>` marker appended.',
       }
     }
 
-    const reason = this.extractDeletionReason(request.events, pending.deniedAt)
+    const reason = this.extractDeletionReason(request, pending.deniedAt)
     if (!reason) {
       return {
         kind: 'deny',
         source: 'directory-delete',
         category: 'directory-delete',
-        reason: 'No [删除理由] found after the previous denial. Reply with [删除理由] <reason>, then retry the same command.',
+        needsReason: true,
+        reason: 'No [删除理由] found after the previous denial. Retry the same command with a `[删除理由] <reason>` marker appended.',
+      }
+    }
+
+    // Bound high-reasoning re-reviews per pending delete: after two failed
+    // reviews stop burning LLM budget and hand the call to the human.
+    const priorReviews = pending.reviews ?? 0
+    if (priorReviews >= MAX_DIRECTORY_DELETE_REVIEWS) {
+      this.pendingDirectoryDeletes.delete(key)
+      return {
+        kind: 'ask',
+        source: 'directory-delete',
+        category: 'directory-delete',
+        risk: 'high',
+        reason: `Directory deletion reviewed ${priorReviews} times without an allow; escalating to human confirmation`,
       }
     }
 
@@ -276,16 +298,19 @@ export class GuardService {
       { command, deletionReason: reason, reasoningEffort: 'high' },
       'llm',
     )
-    this.pendingDirectoryDeletes.delete(key)
 
     if (decision.kind === 'allow') {
+      this.pendingDirectoryDeletes.delete(key)
       return { ...decision, source: 'directory-delete', category: 'directory-delete' }
     }
+    // Keep the pending entry with an incremented review count so repeated
+    // retries hit the escalation cap instead of looping high-cost reviews.
+    this.pendingDirectoryDeletes.set(key, { deniedAt: pending.deniedAt, reviews: priorReviews + 1 })
+    // ask → human confirm; deny → human veto override (both handled by the adapter).
     return {
-      kind: 'ask',
+      ...decision,
       source: 'directory-delete',
       category: 'directory-delete',
-      risk: decision.risk,
       reason: decision.reason ?? 'Directory deletion requires human confirmation',
     }
   }
@@ -323,7 +348,16 @@ export class GuardService {
     return undefined
   }
 
-  private extractDeletionReason(events: readonly unknown[] | undefined, afterTime: number): string | undefined {
+  private extractDeletionReason(request: GuardRequest, afterTime: number): string | undefined {
+    // Preferred: reason supplied by the interactive UI (or headless marker).
+    if (request.deletionReason && request.deletionReason.trim()) {
+      return request.deletionReason.trim().slice(0, 2800)
+    }
+    // Fallback: scan the command itself for a [删除理由] marker.
+    const commandReason = extractMarkerReason(request.command)
+    if (commandReason) return commandReason
+    // Last resort: scan session events for an assistant message with the marker.
+    const events = request.events
     if (!Array.isArray(events)) return undefined
     for (const event of events) {
       if (typeof event !== 'object' || event === null) continue
@@ -412,8 +446,8 @@ export class GuardService {
         signal: request.signal,
       })
       return this.fromLlm(result, source)
-    } catch {
-      return this.failClosed(source)
+    } catch (e) {
+      return this.failClosed(source, e instanceof Error ? e.message : String(e))
     }
   }
 
@@ -424,10 +458,45 @@ export class GuardService {
     return { kind: 'ask', risk: result.risk, reason, source }
   }
 
-  private failClosed(source: 'llm' | 'file-tracker'): Decision {
+  private failClosed(source: 'llm' | 'file-tracker', error?: string): Decision {
+    const detail = error ? ` (${error.slice(0, 200)})` : ''
     if (this.config.onTimeout === 'deny') {
-      return { kind: 'deny', source, reason: 'Reviewer failed; denied by fail-closed policy' }
+      return { kind: 'deny', source, reviewerFailed: true, reason: `Reviewer failed${detail}; denied by fail-closed policy` }
     }
-    return { kind: 'ask', source, reason: 'Reviewer failed; asking for confirmation' }
+    return { kind: 'ask', source, reviewerFailed: true, reason: `Reviewer failed${detail}; asking for confirmation` }
+  }
+}
+
+/** High-reasoning reviews allowed per pending directory delete before escalating to the human. */
+const MAX_DIRECTORY_DELETE_REVIEWS = 2
+
+/** Extract a `[删除理由] <reason>` marker from a command line (headless retry).
+ *  Returns the reason and the command with the marker stripped. */
+export function extractDeletionMarker(command?: string): { reason: string; cleaned: string } | undefined {
+  if (!command) return undefined
+  const idx = command.indexOf('[删除理由]')
+  if (idx < 0) return undefined
+  const reason = command.slice(idx + '[删除理由]'.length).trim()
+  if (!reason) return undefined
+  const cleaned = command.slice(0, idx).trim()
+  return { reason: reason.slice(0, 2800), cleaned }
+}
+
+/** Extract just the `[删除理由]` reason text from a command line, if present. */
+export function extractMarkerReason(command?: string): string | undefined {
+  return extractDeletionMarker(command)?.reason
+}
+
+/**
+ * Prepare a headless directory-delete retry: strip the `[删除理由]` marker from
+ * the command and supply it as the explicit deletion reason, so the marker is
+ * never left in the command that actually executes.
+ */
+export function prepareDeletionMarker(request: GuardRequest): { request: GuardRequest; cleanedCommand?: string } {
+  const marker = extractDeletionMarker(request.command)
+  if (!marker) return { request }
+  return {
+    request: { ...request, command: marker.cleaned, deletionReason: marker.reason },
+    cleanedCommand: marker.cleaned || undefined,
   }
 }
