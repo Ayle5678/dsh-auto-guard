@@ -62,13 +62,12 @@
 
 前置要求：DSH 环境、Node.js（≥ 22.6，推荐 24，已默认启用 TS 类型剥离）、pnpm。
 
-三种方式任选其一（`dsh plugin` 会把参数透传给 pnpm，自动应用 `cordis.patch.yml`）：
+两种方式任选其一（`dsh plugin` 会把参数透传给 pnpm，自动应用 `cordis.patch.yml`）：
 
 | 方式 | 命令 | 说明 |
 |---|---|---|
 | 本地路径 | `dsh plugin --profile web add .` | 在仓库目录执行，软链接到仓库，改代码即生效，适合开发调试 |
 | GitHub | `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard` | 从 GitHub 直接安装，无需发布 npm；需先把仓库推到 GitHub |
-| npm | `dsh plugin --profile web add dsh-auto-guard` | 需先发布到 npm（见下），当前未发布暂不可用 |
 
 安装后 `cordis.patch.yml` 会注册：
 
@@ -87,18 +86,7 @@ dsh plugin --profile web ls
 # 若能直接放行并出现 allow 通知，说明白名单链路已生效。
 ```
 
-### 发布（可选，仅维护者需要）
-
-#### 发布到 npm
-
-```bash
-npm login
-npm publish
-```
-
-安装：`dsh plugin --profile web add dsh-auto-guard`（**目前未发布到 npm，此命令暂不可用**）
-
-#### 从 GitHub 安装
+### 从 GitHub 安装
 
 仓库还没有远端时，先推送：
 
@@ -112,8 +100,6 @@ git push -u origin main
 #### 更新
 
 ```bash
-# npm 方式
-dsh plugin --profile web update dsh-auto-guard
 # GitHub 方式（可指定 tag，如 #v0.1.0）
 dsh plugin --profile web add github:Ayle5678/dsh-auto-guard#<tag>
 ```

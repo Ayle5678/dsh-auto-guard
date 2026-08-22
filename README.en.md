@@ -62,13 +62,12 @@ Risk levels: `low` / `medium` / `high`. `high` risk is never cached.
 
 Prerequisites: a DSH environment, Node.js (≥ 22.6, 24 recommended — TS type-stripping is on by default), and pnpm.
 
-Pick any one of the three options (`dsh plugin` forwards its arguments to pnpm and automatically applies `cordis.patch.yml`):
+Pick any one of the two options (`dsh plugin` forwards its arguments to pnpm and automatically applies `cordis.patch.yml`):
 
 | Option | Command | Notes |
 |---|---|---|
 | Local path | `dsh plugin --profile web add .` | Run inside the repo; symlinks to the repo, changes take effect immediately — great for development |
 | GitHub | `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard` | Install straight from GitHub, no npm publish needed; requires the repo to be pushed to GitHub first |
-| npm | `dsh plugin --profile web add dsh-auto-guard` | Requires publishing to npm first (see below); not published yet, so currently unavailable |
 
 After install, `cordis.patch.yml` registers:
 
@@ -87,18 +86,7 @@ dsh plugin --profile web ls
 # if it passes directly with an allow notification, the whitelist path is working.
 ```
 
-### Publishing (optional, maintainers only)
-
-#### Publish to npm
-
-```bash
-npm login
-npm publish
-```
-
-Install: `dsh plugin --profile web add dsh-auto-guard` (**currently not published to npm — this command is unavailable**)
-
-#### Install from GitHub
+### Install from GitHub
 
 If the repo has no remote yet, push it first:
 
@@ -112,8 +100,6 @@ Install: `dsh plugin --profile web add github:Ayle5678/dsh-auto-guard`
 #### Updating
 
 ```bash
-# npm option
-dsh plugin --profile web update dsh-auto-guard
 # GitHub option (a tag may be pinned, e.g. #v0.1.0)
 dsh plugin --profile web add github:Ayle5678/dsh-auto-guard#<tag>
 ```
