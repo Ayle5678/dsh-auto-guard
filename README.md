@@ -75,7 +75,17 @@
 - `dsh-auto-guard` 插件行；
 - 覆盖 `permission` 行，保留 `read-only` / `workspace-write` / `danger-full-access`，新增 `auto-guard` 预设。
 
-然后在 Web 权限选择器中选择 `Auto Guard` 即可启用。
+然后在 Web 权限选择器中选择 `Auto Guard` 即可启用（如之前已开启 Web 页面，改完配置后重启 DSH / 刷新页面生效）。
+
+安装后验证：
+
+```bash
+# 确认插件已注册（应看到 dsh-auto-guard）
+dsh plugin --profile web ls
+
+# 在 Web 权限选择器选 Auto Guard 后，随便跑一条只读命令如 git status，
+# 若能直接放行并出现 allow 通知，说明白名单链路已生效。
+```
 
 ### 发布（可选，仅维护者需要）
 
@@ -110,7 +120,37 @@ dsh plugin --profile web add github:<你的GitHub用户名>/dsh-auto-guard#<tag>
 
 > 提示：本插件没有 `prepare` 脚本，GitHub / git 方式安装不会触发 pnpm 的构建脚本拦截（`allowBuilds`）。
 
+### 常见问题
+
+**GitHub 方式安装 / push 提示 `Permission denied (publickey)` 或 `Connection closed by ... port 22`**
+
+国内网络常屏蔽 GitHub 的 22 端口。配置 SSH 走 443 端口即可：编辑 `~/.ssh/config`，写入：
+
+```text
+Host github.com
+    HostName ssh.github.com
+    User git
+    Port 443
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+然后 `ssh -T git@github.com` 应返回 `Hi <用户名>! You've successfully authenticated...`，再重试安装 / push。
+
+**明明有 key 却一直要求输 passphrase / 认证失败**
+
+私钥是加密的，ssh 每次要解开；把 key 加进 ssh-agent 免重复输入：
+
+```bash
+eval "$(ssh-agent -s)"
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519   # mac；会问一次 passphrase，之后钥匙串记住
+```
+
 ## 配置
+
+配置全部有默认值，以下为完整示例（`config` 内字段均为可选，不写则用默认）。注意：`provider` / `model` 需对应 DSH 运行环境里可用的 LLM；敏感内容不会发给 LLM。
 
 ```yaml
 - id: dsh-auto-guard

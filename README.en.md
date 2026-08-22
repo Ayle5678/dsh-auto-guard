@@ -4,7 +4,7 @@
 
 > A DSH plugin providing a Claude Code Auto Mode-like command approval mechanism: an automatic approval / command guard that adds an LLM safety net on top of full access. Goals: 1. reduce the risk of full-access mode; 2. reduce the anxiety of full-access mode users.
 
-The `Auto Guard` permission preset = `danger-full-access` + `ask`. Rules, caches, and a one-shot LLM adjudicator replace most manual approvals.
+The `Auto Guard` permission preset = `danger-full-access` + `rules` + `LLM` + `ask`. Rules, caches, and a one-shot LLM adjudicator replace most manual approvals.
 
 ## Design positioning
 
@@ -75,7 +75,17 @@ After install, `cordis.patch.yml` registers:
 - the `dsh-auto-guard` plugin line;
 - overrides the `permission` line, keeping `read-only` / `workspace-write` / `danger-full-access` and adding the `auto-guard` preset.
 
-Then select `Auto Guard` in the Web permission picker to enable it.
+Then select `Auto Guard` in the Web permission picker to enable it (if the Web page was already open, restart DSH / refresh the page after changing config).
+
+Verify the install:
+
+```bash
+# confirm the plugin is registered (you should see dsh-auto-guard)
+dsh plugin --profile web ls
+
+# after selecting Auto Guard in the Web picker, run a read-only command such as git status;
+# if it passes directly with an allow notification, the whitelist path is working.
+```
 
 ### Publishing (optional, maintainers only)
 
@@ -110,7 +120,43 @@ dsh plugin --profile web add github:<your-github-username>/dsh-auto-guard#<tag>
 
 > Note: this plugin has no `prepare` script, so GitHub / git installs do not trigger pnpm's build-script blocking (`allowBuilds`).
 
+### Troubleshooting
+
+**`Permission denied (publickey)` or `Connection closed by ... port 22` when installing from GitHub / pushing**
+
+Many networks (especially in China) block GitHub's port 22. Configure SSH to use port 443 instead — edit `~/.ssh/config`:
+
+```text
+Host github.com
+    HostName ssh.github.com
+    User git
+    Port 443
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+Then `ssh -T git@github.com` should print `Hi <username>! You've successfully authenticated...`; retry the install / push.
+
+**Have a key but still get prompted for a passphrase / auth fails**
+
+The private key is encrypted and ssh must decrypt it each time; add it to ssh-agent to avoid re-typing:
+
+```bash
+eval "$(ssh-agent -s)"
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519   # mac; asks the passphrase once, then keychain remembers it
+```
+
 ## Configuration
+
+All config keys have defaults; the sample below is the complete set (every field inside `config` is optional). Note: `provider` / `model` must map to an LLM available in the DSH runtime; sensitive contents are never sent to the LLM.
+
+```yaml
+- id: dsh-auto-guard
+  name: dsh-auto-guard
+  config:
+    rulesPath:
 
 ```yaml
 - id: dsh-auto-guard
@@ -196,6 +242,8 @@ Retry with the reason attached:
 ```
 
 The plugin extracts the reason, sends "command + reason" to an LLM with `reasoningEffort: high` for review; only an `allow` passes, everything else goes to human confirmation.
+
+> Note: while this is the design, this flow is not yet fully debugged. In most cases DSH + deepseek cannot complete the agent-explained auto-allow reliably, so directory deletion may require manual confirmation.
 
 ## Security boundaries
 
