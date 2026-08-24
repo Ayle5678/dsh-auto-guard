@@ -6,6 +6,8 @@
 
 `Auto Guard` 权限预设 = `danger-full-access` + `rules` + `LLM` + `ask`，由规则、缓存与一次性 LLM 裁决器代替人工完成大多数审批。
 
+**目前作者正在快速迭代，当前版本可用，安全性有保障。**
+
 ## 设计定位
 
 - **基于 full access 兜底**：插件不限制文件系统能力，而是在 `danger-full-access` 之上做安全裁决，尽量不打断正常开发。
