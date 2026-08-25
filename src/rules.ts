@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { normalizeCommand, splitShellCommand } from './command.ts'
-import type { CommandCategory, PatternRule, RulesFile } from './types.ts'
+import type { CommandCategory, PatternRule, RulesFile, StaticAllowGuard } from './types.ts'
 
 export const RULES_ROOT = 'defaults'
 export const DEFAULT_RULES_FILE = join(import.meta.dirname, '..', RULES_ROOT, 'rules.json')
@@ -57,6 +57,7 @@ export function mergeMissingRuleFields(defaults: RulesFile, user: RulesFile): bo
     'userConfirmed',
     'cacheable',
     'alwaysReview',
+    'staticAllowGuards',
     'sensitivePaths',
   ]
   for (const key of keys) {
@@ -80,6 +81,12 @@ export function loadRules(userPath: string, defaultPath?: string): RulesFile {
   provisionDefaultRulesFile(defaultsPath)
   provisionRulesFile(userPath)
   const defaults = readDefaults(defaultsPath)
+  // Keep the user-editable defaults copy self-healing: missing top-level fields
+  // introduced by newer shipped defaults are filled in without overwriting edits.
+  const sourceDefaults = readDefaults()
+  if (mergeMissingRuleFields(sourceDefaults, defaults)) {
+    writeFileSync(defaultsPath, `${JSON.stringify(defaults, null, 2)}\n`, { encoding: 'utf8' })
+  }
   const raw = readFileSync(userPath, 'utf8')
   const user = JSON.parse(raw) as RulesFile
   if (mergeMissingRuleFields(defaults, user)) {
@@ -108,6 +115,73 @@ export function matchPattern(command: string, pattern: string): boolean {
 /** Match a command against a list of rules, returning the first match. */
 export function matchRule(command: string, rules: PatternRule[]): PatternRule | undefined {
   return rules.find((rule) => matchPattern(command, rule.pattern))
+}
+
+/** Strip one layer of wrapping single/double quotes from a token. */
+export function stripOuterQuotes(token: string): string {
+  if (token.length >= 2) {
+    const first = token[0]
+    const last = token[token.length - 1]
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return token.slice(1, -1)
+    }
+  }
+  return token
+}
+
+/** Split a normalized command into whitespace tokens with wrapping quotes removed. */
+export function commandTokens(command: string): string[] {
+  return normalizeCommand(command)
+    .split(/\s+/)
+    .filter((token) => token.length > 0)
+    .map(stripOuterQuotes)
+}
+
+/** True when a static-allow guard applies to a command (anchored `when` + exact token flag). */
+export function matchStaticAllowGuard(command: string, guard: StaticAllowGuard): boolean {
+  if (!matchPattern(command, guard.when)) return false
+  const flags = new Set(guard.flags.map((flag) => flag.toLowerCase()))
+  return commandTokens(command).some((token) => {
+    const normalizedToken = token.toLowerCase()
+    if (flags.has(normalizedToken)) return true
+    // Support `--flag=value` forms while keeping the existing exact token
+    // semantics for short flags (do not treat `-describe` as `-d`).
+    const equalsIndex = normalizedToken.indexOf('=')
+    return equalsIndex > 0 && flags.has(normalizedToken.slice(0, equalsIndex))
+  })
+}
+
+/** Return the first static-allow guard that downgrades a command to LLM review. */
+export function staticAllowGuardHit(command: string, rules: RulesFile): StaticAllowGuard | undefined {
+  return rules.staticAllowGuards.find((guard) => matchStaticAllowGuard(command, guard))
+}
+
+function globToSearchRegExp(pattern: string): RegExp {
+  // Same escaping as globToRegExp but without anchoring, so the pattern can be
+  // found anywhere in a command — including inside quoted strings.
+  const escaped = pattern
+    .split('*')
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*')
+  return new RegExp(escaped, 'i')
+}
+
+/**
+ * True when a hard-deny or always-review rule pattern appears anywhere in the
+ * command text, including inside quotes. Used as a conservative extra gate
+ * before allowing low-risk state-changing compounds: a quoted `rm -rf /` may
+ * be data, but treating it as dangerous only costs an LLM review.
+ */
+export function containsDangerousPattern(command: string, rules: RulesFile): boolean {
+  const normalized = normalizeCommand(command)
+  const patterns = [...rules.hardDeny, ...rules.alwaysReview]
+  return patterns.some((rule) => {
+    const normalizedPattern = normalizeCommand(rule.pattern)
+    if (!normalizedPattern.includes('*')) {
+      return normalized.toLowerCase().includes(normalizedPattern.toLowerCase())
+    }
+    return globToSearchRegExp(normalizedPattern).test(normalized)
+  })
 }
 
 export interface Classification {

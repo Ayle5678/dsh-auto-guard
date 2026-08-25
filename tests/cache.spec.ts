@@ -32,6 +32,25 @@ describe('SessionLruCache', () => {
     expect(cache.get('a')).toBeUndefined()
   })
 
+  it('clears only the entries for one session', () => {
+    const cache = new SessionLruCache(10)
+    cache.set('s1|w1|cmd', { ...base, decision: 'allow' })
+    cache.set('s1|w2|cmd', { ...base, decision: 'allow' })
+    cache.set('s2|w1|cmd', { ...base, decision: 'allow' })
+    cache.clearSession('s1')
+    expect(cache.get('s1|w1|cmd')).toBeUndefined()
+    expect(cache.get('s1|w2|cmd')).toBeUndefined()
+    expect(cache.get('s2|w1|cmd')).toBeDefined()
+  })
+
+  it('does not return expired entries and deletes them on read', () => {
+    const cache = new SessionLruCache(10)
+    cache.set('old', { decision: 'allow', cachedAt: 0, expiresAt: 1 })
+    expect(cache.get('old')).toBeUndefined()
+    expect(cache.size).toBe(0)
+    expect(cache.has('old')).toBe(false)
+  })
+
   it('builds keys including session and workspace', () => {
     expect(buildSessionKey('s1', 'w1', 'npm install')).toBe('s1|w1|npm install')
     expect(buildWorkspaceKey('w1', 'npm install')).toBe('w1|npm install')
@@ -40,7 +59,7 @@ describe('SessionLruCache', () => {
 
 describe('PersistentCache', () => {
   it('persists entries with workspace isolation and reason', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-cache-'))
+    const dir = mkdtempSync(join(tmpdir(), 'pi-guard-cache-'))
     try {
       const path = join(dir, 'cache.json')
       const cacheA = new PersistentCache(path)
@@ -57,7 +76,7 @@ describe('PersistentCache', () => {
   })
 
   it('does not hit expired entries and prunes them', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-guard-cache-'))
+    const dir = mkdtempSync(join(tmpdir(), 'pi-guard-cache-'))
     try {
       const path = join(dir, 'cache.json')
       const cache = new PersistentCache(path)

@@ -45,6 +45,8 @@ describe('notify-policy: page text and events', () => {
     expect(sourceLabel('session-cache')).toBe('会话缓存')
     expect(sourceLabel('llm')).toBe('LLM')
     expect(sourceLabel('static-allow')).toBe('白名单')
+    expect(sourceLabel('history')).toBe('历史')
+    expect(sourceLabel('learned')).toBe('学习规则')
     expect(sourceLabel('unknown' as Decision['source'])).toBe('其他')
   })
 

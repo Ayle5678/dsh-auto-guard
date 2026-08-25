@@ -15,6 +15,8 @@ function sourceTag(source: Decision['source']): string {
     case 'directory-delete': return '删除复核'
     case 'file-tracker': return '写后执行'
     case 'sensitive-path': return '敏感路径'
+    case 'history': return '历史'
+    case 'learned': return '学习规则'
     default: return '其他'
   }
 }

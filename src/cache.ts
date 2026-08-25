@@ -35,6 +35,10 @@ export class SessionLruCache {
   get(key: string): CacheEntry | undefined {
     const entry = this.map.get(key)
     if (!entry) return undefined
+    if (entry.expiresAt <= now()) {
+      this.map.delete(key)
+      return undefined
+    }
     // Re-insert to mark as most recently used.
     this.map.delete(key)
     this.map.set(key, entry)
@@ -58,6 +62,14 @@ export class SessionLruCache {
   /** Drop one key (used to avoid caching high-risk/always-review commands). */
   delete(key: string): void {
     this.map.delete(key)
+  }
+
+  /** Drop every entry belonging to one session. */
+  clearSession(session: string): void {
+    const prefix = `${session}|`
+    for (const key of this.map.keys()) {
+      if (key.startsWith(prefix)) this.map.delete(key)
+    }
   }
 
   clear(): void {

@@ -84,7 +84,13 @@ export function splitShellCommand(command: string, splitPipes = false): string[]
   return parts.filter((part) => part.length > 0)
 }
 
-const STATE_CHANGING_PATTERNS: RegExp[] = [
+const LOW_RISK_STATE_CHANGING_PATTERNS: RegExp[] = [
+  /^cd(?:\s|$)/i,
+  /^pushd(?:\s|$)/i,
+  /^popd(?:\s|$)/i,
+]
+
+const HIGH_RISK_STATE_CHANGING_PATTERNS: RegExp[] = [
   /^export(?:\s|$)/i,
   /^unset(?:\s|$)/i,
   /^env(?:\s|$)/i,
@@ -100,9 +106,6 @@ const STATE_CHANGING_PATTERNS: RegExp[] = [
   /^typeset(?:\s|$)/i,
   /^declare(?:\s|$)/i,
   /^local(?:\s|$)/i,
-  /^cd(?:\s|$)/i,
-  /^pushd(?:\s|$)/i,
-  /^popd(?:\s|$)/i,
   /^source(?:\s|$)/i,
   /^\.(?:\s|$)/i,
   /^exec(?:\s|$)/i,
@@ -113,6 +116,11 @@ const STATE_CHANGING_PATTERNS: RegExp[] = [
   /^yarn\s+config(?:\s|$)/i,
 ]
 
+const STATE_CHANGING_PATTERNS: RegExp[] = [
+  ...LOW_RISK_STATE_CHANGING_PATTERNS,
+  ...HIGH_RISK_STATE_CHANGING_PATTERNS,
+]
+
 /**
  * Detect commands that change shell/environment state and can therefore affect
  * how a later subcommand is resolved or executed (PATH/LD_PRELOAD hijacking,
@@ -121,6 +129,25 @@ const STATE_CHANGING_PATTERNS: RegExp[] = [
 export function isStateChangingCommand(command: string): boolean {
   const normalized = normalizeCommand(command)
   return STATE_CHANGING_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
+/**
+ * Low-risk state changers: directory navigation only. These may be allowed in
+ * a compound when every other segment is a plain static-allow command.
+ */
+export function isLowRiskStateChangingCommand(command: string): boolean {
+  const normalized = normalizeCommand(command)
+  return LOW_RISK_STATE_CHANGING_PATTERNS.some((pattern) => pattern.test(normalized))
+}
+
+/**
+ * High-risk state changers: anything that can hijack later resolution/execution
+ * (PATH, aliases, traps, sourced code, config writes, etc.). Compounds containing
+ * these are always reviewed by the LLM as a whole.
+ */
+export function isHighRiskStateChangingCommand(command: string): boolean {
+  const normalized = normalizeCommand(command)
+  return HIGH_RISK_STATE_CHANGING_PATTERNS.some((pattern) => pattern.test(normalized))
 }
 
 /**

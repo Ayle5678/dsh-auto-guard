@@ -28,6 +28,8 @@ export type DecisionSource =
   | 'llm'
   | 'file-tracker'
   | 'sensitive-path'
+  | 'history'
+  | 'learned'
   | 'passthrough'
   | 'error'
 
@@ -46,12 +48,23 @@ export interface Decision {
   needsReason?: boolean
   /** True when the LLM reviewer itself failed (timeout/error) and fail-closed policy produced this decision. */
   reviewerFailed?: boolean
+  /** The exact command that produced this decision when it differs from the original request (e.g. a compound subcommand). */
+  command?: string
 }
 
 export interface PatternRule {
   /** Glob-style pattern (`*` matches any run of characters). Exact when no `*`. */
   pattern: string
   /** Human readable description of why this rule exists. */
+  reason?: string
+}
+
+export interface StaticAllowGuard {
+  /** Glob-style rule pattern that, when matched, is scanned for dangerous flags. */
+  when: string
+  /** Exact tokens that downgrade a static-allow/user-confirmed hit to LLM review. */
+  flags: string[]
+  /** Human readable description of why this guard exists. */
   reason?: string
 }
 
@@ -63,6 +76,7 @@ export interface RulesFile {
   userConfirmed: PatternRule[]
   cacheable: PatternRule[]
   alwaysReview: PatternRule[]
+  staticAllowGuards: StaticAllowGuard[]
   sensitivePaths: string[]
 }
 
@@ -109,10 +123,20 @@ export interface FileTrackerResult {
   sensitiveContent: boolean
 }
 
+export type HeadlessMode = 'deny' | 'allow'
+
 export interface GuardConfig {
   rulesPath: string
   defaultRulesPath: string
   cachePath: string
+  /** Optional direct OpenAI-compatible chat completions base URL. Empty = use DSH provider route. */
+  apiBase: string
+  /** Environment variable holding the review API key. */
+  apiKeyEnv: string
+  /** Locally stored review API key (plaintext, secret-role in DSH settings). Empty when unset; env var wins. */
+  apiKey: string
+  /** Non-secret masked display value generated server-side from `apiKey`; never used as auth input. */
+  apiKeyMasked: string
   provider: string
   model: string
   reasoningEffort?: string
@@ -122,6 +146,8 @@ export interface GuardConfig {
   lowRiskTtlDays: number
   mediumRiskTtlDays: number
   onTimeout: 'deny' | 'ask'
+  /** Fail-closed policy for ask when no UI is present. */
+  headlessMode: HeadlessMode
   notifyCacheHit: boolean
   notifyLlmDecision: boolean
   /** Where allow notifications go: page-only, context, or off. */
@@ -135,4 +161,36 @@ export interface GuardConfig {
   /** Seconds after which a tracked write is considered stale. */
   fileTrackerWindowSec: number
   sessionCacheSize: number
+  /** TTL in minutes for always-review commands allowed by the LLM in the current session. */
+  alwaysReviewCacheTtlMinutes: number
+  /** Experimental audit log switch; default off. */
+  examineEnabled: boolean
+  /** Local SQLite database path for the audit log. */
+  auditDbPath: string
+  /** Audit password used to derive the field-encryption key; secret-role in DSH settings. */
+  auditPassword: string
+  /** Non-secret masked display value generated server-side from `auditPassword`; never used as an auth input. */
+  auditPasswordMasked: string
+  /** Runtime history layer switch; default off. */
+  historyEnabled: boolean
+  /** Automatic learned-rule analysis switch; default off. */
+  autoAnalyzeEnabled: boolean
+  /** History window in days. */
+  historyDays: number
+  /** Minimum total allow records for a history hit. */
+  historyMinTotal: number
+  /** Minimum real LLM allow records for a history hit. */
+  historyMinLlm: number
+  /** Minimum total allow records for a learned cacheable rule. */
+  learnedCacheableMinTotal: number
+  /** Automatic analysis interval in days. */
+  analyzeIntervalDays: number
+  /** Learned rules file path. */
+  learnedRulesPath: string
+  /** Backup path used before overwriting learned rules. */
+  learnedBackupPath: string
+  /** State file path for the last analysis timestamp. */
+  analyzeStatePath: string
+  /** Internal marker: legacy config has been imported into DSH settings once. */
+  configMigrated?: boolean
 }

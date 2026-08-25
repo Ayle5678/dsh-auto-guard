@@ -1,6 +1,6 @@
 # DSH Guard 设计方案（v1）
 
-> 本文是需求收敛后的实现方案总结。当前只落文档，不写代码、不改 DSH 配置；等用户明确指示后再开始实现。
+> 本文是需求收敛后的实现方案总结，当前已落地为可运行插件。
 
 ## 1. 目标
 
@@ -16,8 +16,9 @@
 - 不实现沙箱；Auto Guard 使用 DSH 原生的 `danger-full-access` + `ask`。
 - 不拦截子代理、workflow、`run_code` 的完整内容；只通过统一工具流水线覆盖 shell 子调用。
 - 不审查 `write` / `edit` 的完整文件内容，只做敏感路径门禁。
-- 不做 Web UI 管理页（后续再加）。
-- 不做 slash command（v1 只通过配置文件管理规则）。
+- 不做规则管理页；设置栏配置页已实现（ADR-0013 / plan-0012），规则仍通过文件维护。
+- 不提供任何 slash 命令；控制全部走设置页，启停走权限预设（ADR-0014）。
+- 审查日志不记录命令执行输出，只记录裁决结果（脱敏）。
 
 ## 3. 总体流程
 
@@ -30,6 +31,9 @@
   → L4 缓存：
        ├─ 会话级 LRU（key 含 session）
        └─ 跨会话低风险缓存（key 含 workspace，带 TTL）
+  → L4.5 历史/学习层（ADR-0020）：
+       ├─ 模板缓存（learned cacheable 命中 → source='learned'）
+       └─ 历史判断层（source='history'，仅写 session cache）
   → L5 LLM 裁决器：
        ├─ allow → 按命令类别决定是否写缓存
        ├─ deny → 拒绝
@@ -50,12 +54,13 @@
 
 `git add .` / `git add -A` 特殊处理：如果 workspace 存在 `.env`、`*.pem`、`*.key`、`credentials` 等敏感文件，直接 ask；否则交给 LLM。
 
-复合命令（`;`、`&&`、`||`）会拆成子命令逐个判断：已在白名单/缓存的子命令直接过，只有未匹配的子命令才走 LLM；若出现 `export`/`umask`/`trap`/`cd`/`env`/`set`/`alias`/`git config` 等会改变后续命令运行环境的状态改变命令，则整条复合命令交给 LLM 审查；`|` 管道不拆分，按整体审查（但管道内的危险命令仍会被黑名单/目录删除/每次审查规则拦截）。
+复合命令（`;`、`&&`、`||`）会拆成子命令逐个判断：已在白名单/缓存的子命令直接过，只有未匹配的子命令才走 LLM。状态改变命令分级处理：高风险（`export`/`alias`/`source`/`exec`/`trap`/`git config`/`npm config` 等）出现时整条复合命令交给 LLM 审查；低风险目录导航（`cd`/`pushd`/`popd`）仅当所有子命令都是普通白名单且无命令替换/管道/重定向/危险内容（含引号内）时才免审，否则整条走 LLM。纯管道（`|`）会拆成叶子做确定性安全判断：所有叶子都是白名单/用户确认且无危险 flag/敏感路径时整条直接放行；任一叶子需 LLM 判断时整条管道一次性交 LLM，不逐叶调用；管道内的危险命令仍会被黑名单/目录删除/每次审查规则拦截。
 
 ## 5. LLM 裁决器
 
 - 一次性调用，无额外上下文，不传会话历史/工具输出/Agent 思考；目录删除复核流程除外，该流程会把 agent 用 `[删除理由]` 提供的理由一并交给高思考 LLM。
-- 默认路由：`deepseek / deepseek-v4-flash / reasoningEffort: off`；不可用时 fallback 到 `deepseek-official / deepseek-v4-flash / off`。
+- 默认路由：`deepseek-official / deepseek-v4-flash / reasoningEffort: off`；不可用时 fallback 到 `deepseek-official / deepseek-v4-flash / off`。
+- 支持直连 OpenAI 兼容端点：`apiBase` + API Key（环境变量优先，其次本地 secret 存储），设置 UI 管理，不回显明文。
 - 固定提示词，要求输出严格 JSON：
 
 ```json
@@ -78,6 +83,7 @@
 
 - 高风险命令绝不写入缓存；`always-review` 类命令也绝不写入缓存。
 - `cacheable` 和 `unknown` 命令被 LLM 判为 low/medium 风险并放行后写入缓存（动态白名单）。
+- LLM deny 不自动写入 deny 缓存；首次 deny 记录 `pendingDeny`，同命令再次出现转 `ask` 给人确认（ADR-0015 Guard Memory）。
 - 用户确认放行规则不是缓存，是持久规则。
 - 缓存条目包含 `decision`、`risk`、`reason`、`cachedAt`、`expiresAt`。
 
@@ -94,6 +100,7 @@
 - 不审查文件内容。
 - 目标路径命中敏感名单 → ask。
 - 其他路径直接放行。
+- Shell 命令在静态/复合/管道放行前也会扫描命令 token：命中敏感名单时整条降级 LLM，不直接拒绝、不写缓存，避免 `head .env`、`sort ~/.ssh/known_hosts` 被白名单直接放行。
 
 敏感名单初版：
 
@@ -121,7 +128,19 @@ credentials.json
 - `~/.dsh/auto-guard/rules.json` 是用户覆盖规则文件；字段缺失时从 `defaults.json` 合并补齐并回写，不覆盖已有字段。
 - 用户规则文件可覆盖默认分类、白名单、黑名单、敏感路径、用户确认放行规则。
 - 持久化缓存放在 `~/.dsh/auto-guard/cache.json`，按 workspace 隔离。
+- 学习规则放在 `~/.dsh/auto-guard/learned-rules.json`，分析覆盖前保留 `learned-rules.backup.json`；状态记录在 `analyze-state.json`。
 - `cordis.patch.yml` 只负责挂载插件和少量运行配置（路径、provider/model、TTL 等），不承载全部规则。
+- 配置以 DSH settings 命名空间 `auto-guard` 为主（`~/.dsh/settings.yaml`），旧 `~/.dsh/auto-guard/config.json` 首次启动一次性迁移；settings 服务不可用时回退 config.json。
+- 实验性审查日志：`examineEnabled` 开启后，shell 命令裁决写入本地 SQLite（`audit.db`，WAL），命令落库前脱敏，用 sqlite3 查询/清理；开启前必须设置 `auditPassword`，敏感字段字段级 AES-GCM 加密（ADR-0020）。
+
+## 9.1 DSH 设置页
+
+- 设置栏注册 “DSH Auto Guard” `settings.section` 页面。
+- 配置按大类分组、可折叠，每个字段带中文说明；API Key 使用 secret 字段，UI 不回显明文。
+- 新增非 secret 的 `apiKeyMasked` 展示字段，服务端根据真实 `apiKey` 自动生成并同步；设置页显示“已配置 (打码值)”并提供“清除已配置 Key”入口，同时清除 `apiKey` 与 `apiKeyMasked`。
+- 新增“历史与学习”分组：`historyEnabled`、`autoAnalyzeEnabled`、`historyDays`、`historyMinTotal`、`historyMinLlm`、`learnedCacheableMinTotal`、`analyzeIntervalDays`，以及审计密码 `auditPassword`（secret 字段）。
+- 维护动作通过 Typert Remote 暴露为设置页按钮：立即分析、查看规则、回滚、状态、清理 30 天前、清空全部；另设只读统计区（LLM 调用、缓存命中、history/learned 命中、命中率）。
+- 设置 UI 与 Typert Remote 读写同一份 `auto-guard` 命名空间配置/状态；DSH 不提供 slash 命令。
 
 ## 10. Auto Guard 预设
 
@@ -138,12 +157,12 @@ credentials.json
     rulesPath: '~/.dsh/auto-guard/rules.json'
     defaultRulesPath: '~/.dsh/auto-guard/defaults.json'
     cachePath: '~/.dsh/auto-guard/cache.json'
-    provider: 'deepseek'
+    provider: 'deepseek-official'
     model: 'deepseek-v4-flash'
     reasoningEffort: 'off'
     fallbackProvider: 'deepseek-official'
     fallbackModel: 'deepseek-v4-flash'
-    timeoutMs: 3000
+    timeoutMs: 15000
     lowRiskTtlDays: 30
     mediumRiskTtlDays: 7
     onTimeout: 'deny'        # deny | ask
@@ -152,9 +171,21 @@ credentials.json
     notifyAllow: 'page'      # page | context | off
     notifyDeny: 'context'    # page | context | off
     notifyAsk: 'context'     # page | context | off
+    fileTrackerWindowSec: 5
+    sessionCacheSize: 256
+    alwaysReviewCacheTtlMinutes: 30
+    examineEnabled: false    # 审查日志开关
+    auditPassword: ''        # 审计密码（secret-role，开启审查日志前必须设置）
+    historyEnabled: false    # 运行时历史层开关
+    autoAnalyzeEnabled: false # 自动分析开关
+    historyDays: 60          # 历史窗口（天）
+    historyMinTotal: 4       # 历史命中最少总 allow
+    historyMinLlm: 1         # 历史命中最少真实 LLM allow
+    learnedCacheableMinTotal: 8     # 学习 cacheable 最少总 allow
+    analyzeIntervalDays: 15  # 自动分析间隔（天）
 ```
 
-- 通知路由：`allow` 默认只显示在 Web 页面（log-only，不进上下文）；`deny` / `ask` 默认仍注入上下文并同时显示在页面；非 Web 环境 allow 只写日志，deny / ask 仍注入上下文。
+- 通知路由：`allow` 默认只显示在 Web 页面（log-only，不进上下文）；规则放行（白名单 / 预授权）即使配置 `notifyAllow: context` 也强制只走页面；`deny` / `ask` 默认仍注入上下文并同时显示在页面；非 Web 环境 allow 只写日志，deny / ask 仍注入上下文。
 
 ## 12. 安全边界
 
@@ -165,7 +196,8 @@ credentials.json
 
 ## 13. 待办 / 后续
 
-- 实现前确认 `deepseek` 路由激活方式（是否需要 pi-ai 配置）。
 - 决定是否在 Web UI 中增加规则管理页。
 - 补充默认规则完整清单。
-- 编写单元测试：L0/L1/L2/L3/L4/File Tracker/敏感路径门禁/LLM JSON 解析。
+- 根据真实 DSH 环境持续验证设置页与审查日志。
+- Guard Memory L1 已实现：LLM deny 不自动写 deny 缓存，首次 deny 记录 `pendingDeny`，同命令再次出现转 `ask`。
+- Guard Memory L2 暂不考虑：外部拦截机制不依赖 DSH approval 四态。

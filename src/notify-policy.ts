@@ -38,6 +38,8 @@ const SOURCE_LABELS: Record<string, string> = {
   llm: 'LLM',
   'file-tracker': '写后执行',
   'sensitive-path': '敏感路径',
+  history: '历史',
+  learned: '学习规则',
 }
 
 const PAGE_LABELS: Record<DecisionKind, string> = {
